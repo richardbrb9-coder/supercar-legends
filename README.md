@@ -13,7 +13,7 @@ Made to work offline on an Android tablet, an iPhone or a laptop.
 - **Motorsport:** six true stories, from Ford v Ferrari to the Nürburgring lap-time battles.
 - **Games:** Top Trumps Battle, Guess the Car, Supercar Quiz and Timeline Order.
 - **Build:** a 3D garage. Pick a body style (from a 60s GT to a Formula racer and a tall, square Off-roader), shape it with sliders, choose wheels, paint, finish, liveries (stripes, two-tone, race number, your tag), wings and engine, and watch the stats change. Keep up to 12 cars and share them with a code.
-- **Race:** race the car you built on three tracks (Coastline Circuit, City Streets, Le Mans Sprint) against three rivals, or do a time trial against a ghost of your best lap. Medals unlock extra parts in Build. Touch buttons, tilt steering or keyboard, with optional driving help.
+- **Race:** race the car you built on three tracks (Coastline Circuit, City Streets, Le Mans Sprint) against three rivals, or do a time trial against a ghost of your best lap. Medals unlock extra parts in Build. Touch buttons, tilt steering or keyboard, with optional driving help. Each race opens with a short flight along the grid (tap to skip), and a win ends with a trackside shot of you crossing the line before the podium. Cars shove each other about when they touch (**Bumps: Shunt**; choose **Classic** for the gentler bumps from before), kerbs kick and thump, a hard knock sends up a puff of dust and can leave a wheel wobbling, and **Camera shake** can be turned off for a steady picture.
 
 ## Install on a tablet or phone
 Open the link once while online so everything is saved, then:
