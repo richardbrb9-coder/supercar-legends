@@ -3,7 +3,7 @@
 import * as THREE from './lib/three.module.min.js';
 import * as SC from './scenery.js';
 import { Effects } from './effects.js';
-import { Damage } from './damage.js';
+import { Damage, fxRandom } from './damage.js';
 import { buildCockpit } from './cockpit.js';
 import { fitSuspension, updateSuspension, jolt } from './suspension.js';
 import { ReflectionProbe, reflectiveMaterials } from './reflections.js';
@@ -290,7 +290,11 @@ const input = { left: false, right: false, gas: false, brake: false, tilt: 0 };
 // camera views: 0 chase, 1 close chase, 2 bonnet, 3 cockpit (from the driver's seat)
 const CAM_NAMES = ['Chase camera', 'Close chase camera', 'Bonnet camera', 'Cockpit view'];
 let camMode = [0, 1, 2, 3].includes(store('raceCam', 0)) ? store('raceCam', 0) : 0, help = store('raceHelp', true);
-function nextCamera() { if (race && (race.replay || race.podium)) return; camMode = (camMode + 1) % 4; storeSet('raceCam', camMode); applyCameraView(); flash(CAM_NAMES[camMode], 1100); }
+function nextCamera() {
+    if (race && (race.replay || race.podium || race.cut)) return;
+    if (race && race.grid) { const m = (race.grid.saveCam + 1) % 4; race.grid.saveCam = m; storeSet('raceCam', m); endGridCam(); flash(CAM_NAMES[m], 1100); return; }   // (during the grid flyover: straight to the new view)
+    camMode = (camMode + 1) % 4; storeSet('raceCam', camMode); applyCameraView(); flash(CAM_NAMES[camMode], 1100);
+}
 // show the cockpit (and hide the car's own cabin shell) only in the cockpit view
 function applyCameraView() {
     if (!player) return;
@@ -347,6 +351,7 @@ function sunOnScreen() {
     return { uv: sunUV, vis, colour: timeOfDay === 'sunset' ? SUN_SUNSET : SUN_DAY };
 }
 function drawFrame() {
+    if (window.__noDraw) return;              // (testing only: races run without the picture, to save time)
     // Medium and High graphics: the picture goes through the film-camera effects (glow, motion blur, grade); Low draws directly
     const usePost = quality !== 'low' && !window.__noPost;
     if (race) updateReflections();
@@ -355,11 +360,12 @@ function drawFrame() {
         if (!post) { try { post = new Post(renderer); } catch (e) { post = false; } }
         if (post) { renderer.getDrawingBufferSize(postSize); post.setSize(postSize.x, postSize.y); post.begin(); }
     }
+    if (dmg) dmg.face(camera);                // (the puffs of dust and smoke turn to face the camera)
     drawScenes();
     if (usePost && post) {
         const glow = (timeOfDay === 'night' ? 0.85 : timeOfDay === 'sunset' ? 0.65 : 0.45) * (quality === 'high' ? 1 : 0.8);
         // (no motion blur from the driver's seat: the dashboard and the drops on the glass stay sharp)
-        post.finish(player && camMode !== 3 && !(race && race.replay) ? Math.abs(player.v) / player.perf.vmax : 0, glow, camMode === 3 ? { camera } : { camera, sun: sunOnScreen(), focus: race && race.replay && player ? camera.position.distanceTo(player.holder.position) : 0 });   // (not from the cockpit: its second pass replaces the depth picture)
+        post.finish(player && camMode !== 3 && !(race && (race.replay || race.grid || race.cut)) ? Math.abs(player.v) / player.perf.vmax : 0, glow, camMode === 3 ? { camera } : { camera, sun: sunOnScreen(), focus: race && race.replay && player ? camera.position.distanceTo(player.holder.position) : 0 });   // (not from the cockpit: its second pass replaces the depth picture)
     }
 }
 function drawScenes() {
@@ -370,7 +376,7 @@ function drawScenes() {
     }
     const ck = player.cockpit.group;
     if (ck.parent !== cockpitScene) { cockpitScene.add(ck); ck.matrixAutoUpdate = false; }
-    ck.visible = true; ck.matrix.copy((player.susp ? player.susp.sprung : player.model.group).matrixWorld); ck.matrixWorldNeedsUpdate = true;
+    ck.visible = true; ck.matrix.copy((camShake && player.susp ? player.susp.sprung : player.model.group).matrixWorld); ck.matrixWorldNeedsUpdate = true;   // (the dash rides with the camera: on the body's springs, or with "Camera shake: Off" fixed to the car itself)
     ckHemi.color.copy(hemi.color); ckHemi.groundColor.set(0x2a2b2e); ckHemi.intensity = hemi.intensity;
     ckSun.color.copy(sun.color); ckSun.intensity = sun.intensity * 0.6;
     ckSun.position.copy(camera.position).addScaledVector(sun.userData.dir || new THREE.Vector3(0.5, 0.8, 0.3), 50); ckSun.target.position.copy(camera.position);
@@ -392,6 +398,7 @@ function store(key, fallback) { try { const v = JSON.parse(localStorage.getItem(
 function storeSet(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
 
 function setupRace() {
+    endGridCam(true); endCut(false);          // (a race left in the middle of its opening or closing shot)
     // remove old cars
     leavePodium();
     [player, ...rivals, ghost].forEach(r => { if (r) { scene.remove(r.holder); dmg.unfit(r); r.model.dispose(); dropBlob(r.blob); if (r.cockpit) { if (r.cockpit.group.parent) r.cockpit.group.parent.remove(r.cockpit.group); r.cockpit.dispose(); } } });
@@ -433,6 +440,7 @@ function setupRace() {
     try { for (const o of dmg.warmUp(player)) { const was = o.visible; o.visible = true; renderer.compile(o, camera, scene); o.visible = was; } } catch (e) { /* made ready at the first bump instead */ }
     race = { phase: 'lights', t: 0, lightsT: 0, raceTime: 0, results: null, recording: [], lapTimes: [], tape: [], hits: [] };
     updateCars(0); placeCamera(true);
+    startGridCam();                            // races open with a flight along the grid (see THE GRID FLYOVER)
     hud();
 }
 
@@ -477,12 +485,13 @@ function drivePlayer(dt) {
         steerIn = r.botSteer; gas = true; brake = false;
     }
     if (window.__autopilot) {                 // test driver: follow the racing line like a rival
-        const here = samples[r.idx].d, tgt = sampleAt(here + 14 + r.v * 0.3), off = tgt.line * 0.9;
+        const here = samples[r.idx].d, tgt = sampleAt(here + 14 + r.v * 0.3), off = window.__autoKerb && Math.abs(tgt.ks) >= 0.004 ? Math.sign(tgt.ks) * (HW - 0.2) : tgt.line * 0.9;   // (__autoKerb: testing only, it clips the kerbs on the inside of every corner)
         const tx = tgt.p.x + tgt.n.x * off, tz = tgt.p.z + tgt.n.z * off;
         let want = Math.atan2(-(tz - r.z), tx - r.x) - r.heading; while (want > Math.PI) want -= Math.PI * 2; while (want < -Math.PI) want += Math.PI * 2;
         steerIn = Math.max(-1, Math.min(1, want * 3));
         let target = P.vmax;
         for (let ahead = 0; ahead <= 160; ahead += 8) { const k = Math.abs(sampleAt(here + ahead).ks); const vc = k > 1e-4 ? Math.sqrt(P.grip * 0.85 / k) : P.vmax; target = Math.min(target, Math.sqrt(vc * vc + 2 * P.brake * 0.7 * ahead)); }
+        if (typeof window.__autopilot === 'number') target *= window.__autopilot;   // (testing only: a slower driver, going at a share of the speed it could)
         gas = r.v < target; brake = r.v > target + 2;
     }
     const s = samples[r.idx], lat = (r.x - s.p.x) * s.n.x + (r.z - s.p.z) * s.n.z;
@@ -540,7 +549,7 @@ function drivePlayer(dt) {
             const sg = Math.sign(lat2);   // sparks where the car scrapes the barrier
             efx.sparksAt(r.x + s2.n.x * sg * 1.0, 0.4, r.z + s2.n.z * sg * 1.0, Math.cos(r.heading), -Math.sin(r.heading), Math.min(40, 8 + r.v));
             efx.bump(Math.min(0.8, r.v / 60));
-            carHit(r, s2.n.x * sg, s2.n.z * sg, Math.min(0.7, r.v / 60), null, r.v < 30);   // a scuff from the barrier (a hard hit can leave a dent)
+            carHit(r, s2.n.x * sg, s2.n.z * sg, Math.min(0.7, r.v / 60), null, r.v < 30, Math.min(1, Math.abs(Math.sin(rel)) * r.v / 12));   // a scuff from the barrier (a hard hit can leave a dent; driving INTO it, a puff of dust and perhaps a bent wheel)
         }
         r.v *= 0.82;
     }
@@ -557,6 +566,27 @@ function driveRival(r, dt) {
         const vc = k > 1e-4 ? Math.sqrt(P.grip * 0.92 / k) : P.vmax;
         target = Math.min(target, Math.sqrt(vc * vc + 2 * P.brake * 0.8 * ahead));
     }
+    // SHUNT bumps (see BUMPS BETWEEN CARS): now that cars push each other about, a rival looks where it is going.
+    // A slower car ahead in its way: it goes round, and if there is no time for that it lifts until there is. A car right
+    // alongside: it leaves that car its room instead of turning in on it. (With Classic bumps none of this runs.)
+    let dodge = null, room = null;
+    if (go && shunting() && !window.__noDodge) {   // (__noDodge: testing only, rivals that look at nobody)
+        let nearest = 1e9;
+        for (const o of race.ff ? rivals : field()) {   // (ff: the rivals finishing their race out of sight, see classify)
+            if (o === r) continue;
+            const od = o.isPlayer ? samples[o.idx].d : o.d, ol = o.isPlayer ? o.lastLat : o.lat, len = pairLen(r, o);
+            let gap = (((od - r.d) % trackLen) + trackLen) % trackLen; if (gap > trackLen / 2) gap -= trackLen;
+            // (alongside: overlapping in length, and already clear to one side. A car on its tail is not alongside: it holds its line)
+            if (Math.abs(gap) < len + 0.7) { const off = Math.abs(ol - r.lat); if (Math.abs(gap) < len - 0.5 && off > 1.7 && off < 4.6) (room || (room = [])).push(ol); continue; }
+            // (it looks about two seconds ahead at the speed it is catching the car: time enough to move across, even for a car going much slower on a long straight)
+            if (gap < 0 || gap > nearest || gap > 14 + (r.v - o.v) * 2.2 || Math.abs(ol - r.lat) > 2.4 || o.v > r.v - 0.5) continue;
+            nearest = gap; dodge = ol;
+            // (it never waits for ever: held nearly at a standstill behind a car for a few seconds, it stops waiting and
+            // squeezes by, with a nudge if it must. A car parked on the road must not hold the whole field up.)
+            if (gap < len + 2.3 + (r.v - o.v) * 0.45 && !(r.waited > 2.5)) { target = Math.min(target, Math.max(0, o.v) + Math.max(-4, (gap - len - 1.8) * 1.5)); if (r.v < 4) r.waited = (r.waited || 0) + dt; }
+        }
+        if (r.v > 9) r.waited = 0;
+    }
     let a = 0;
     if (go) a = r.v < target ? P.a0 * Math.max(0.12, 1 - r.v / P.vmax) : -P.brake * Math.min(1, (r.v - target) / 3);
     a -= 0.25;
@@ -564,7 +594,9 @@ function driveRival(r, dt) {
     r.d += r.v * dt;
     // follow the racing line like a real driver: the car can only move sideways gradually (faster when going faster),
     // easing in and out of each move, so it never darts across the road
-    const latTarget = Math.max(-HW + 1.3, Math.min(HW - 1.3, lineAt(r.d + r.v * 0.4) * 0.9 + r.lineOffset));
+    let latTarget = Math.max(-HW + 1.3, Math.min(HW - 1.3, lineAt(r.d + r.v * 0.4) * 0.9 + r.lineOffset));
+    if (dodge != null && Math.abs(latTarget - dodge) < 2.9) { let side = r.lat >= dodge ? 1 : -1; if (Math.abs(dodge + side * 2.9) > HW - 1.2) side = -side; latTarget = Math.max(-HW + 1.2, Math.min(HW - 1.2, dodge + side * 2.9)); }
+    if (room) { for (const ol of room) latTarget = ol > r.lat ? Math.min(latTarget, ol - 2.1) : Math.max(latTarget, ol + 2.1); latTarget = Math.max(-HW + 1, Math.min(HW - 1, latTarget)); }   // (a car alongside keeps its room, as far as the road allows)
     const maxLatV = Math.min(4.5, r.v * 0.09), wantV = Math.max(-maxLatV, Math.min(maxLatV, (latTarget - r.lat) * 1.2));
     r.latV += Math.max(-5 * dt, Math.min(5 * dt, wantV - r.latV));
     r.lat += r.latV * dt;
@@ -579,19 +611,153 @@ function driveRival(r, dt) {
 }
 // Crash damage, which only changes how the cars look (see damage.js). (nx, nz) points from this car towards what it hit.
 // Bumps are spaced out, so two cars rubbing along each other pick up a scuff now and then, not one every moment.
-function carHit(r, nx, nz, sev, colour, light) {
+// knock: how hard the knock really was (0 to 1), for the puff of dust and the bent wheel; between two cars it is the same as sev.
+function carHit(r, nx, nz, sev, colour, light, knock = sev) {
     if (!r.damage || race.ff || race.raceTime - r.hitAt < (sev < 0.35 ? 2.5 : 0.45)) return;
     r.hitAt = race.raceTime;
     const c = Math.cos(r.heading), s = Math.sin(r.heading);
-    const ev = dmg.hit(r, nx * c - nz * s, nx * s + nz * c, sev, colour, light);
+    const ev = dmg.hit(r, nx * c - nz * s, nx * s + nz * c, sev, colour, light, knock);
     if (ev) { ev.t = race.raceTime; ev.k = r.isPlayer ? 0 : rivals.indexOf(r) + 1; race.hits.push(ev); }   // (kept for the replay)
 }
 function crash(a, b, nx, nz, dv) {
     const sev = Math.max(0.2, Math.min(1, dv / 12));
     carHit(a, nx, nz, sev, b.design.paint, false); carHit(b, -nx, -nz, sev, a.design.paint, false);
 }
-// keep cars from driving through each other
-function collisions() {
+// =====================================================================
+//  BUMPS BETWEEN CARS. There are two ways, chosen in the Race menu ("Bumps", kept as raceBumps):
+//
+//  SHUNT (the usual): cars push each other about, like real ones. Each car is a box the size of the car. When two
+//  touch, the speed they are closing at is shared out between them along the line of the bump (equal weights, with a
+//  little bounce). So: hit from behind, you lurch forward and the car that hit you is slowed; run into the back of a
+//  car and you are slowed while it is shoved on; a car coming across into your side pushes you across the road, with
+//  a small twitch of the nose that straightens itself (hardly any on Easy, a mild wobble on Hard). Any overlap is
+//  taken out at once (the car that drove into the other is the one put back), so no car can drive through another or
+//  get stuck inside it. How much speed a bump can GIVE a car is capped (SHUNT.lurch forwards, SHUNT.shove sideways),
+//  and the allowance takes a second or two to come back: so it is a shove and never a launch, and leaning on a car
+//  does not bulldoze it along. Cars stay on the ground and inside the walls. The rivals look where they are going
+//  (see driveRival): they go round a slower car instead of ramming it, leave a car alongside its room, and drift back
+//  to their line after a push. Only the cars' speed and place change, and only at the moment of a bump: grip, top
+//  speed, steering and braking are never touched. The scuffs, dents and loose parts (damage.js) come from these bumps
+//  just as they do from the Classic ones.
+//
+//  CLASSIC: exactly as the game was before (classicBumps below, not a line of it changed): cars are round, you are
+//  pushed out of a rival's way and lose a little speed, and the rivals pass through each other.
+//
+//  (Brought over from the sister game, Formula for Victory.)
+// =====================================================================
+// len, wid: how close two cars' middles can come, nose to tail and side by side, as a share of the two cars' own length
+// and width (a touch under, so wheels can just overlap). bounce: how springy a bump is. lurch, shove: the most speed (m/s)
+// a car can be given, forwards and sideways; again: seconds for that allowance to come back (so leaning on a car does not
+// keep shoving it). scrub: how much of the sideways speed you drive into a car with comes off your own speed. slide:
+// seconds for a sideways push to die away. stuck: seconds a rival can be held still against other cars before it passes
+// through the other rivals (see shuntBumps). spring, damp, kick: the twitch of the nose after a side bump, by level of
+// rivals (damp: higher settles at once; kick: how big).
+const SHUNT = { len: 0.93, wid: 0.97, bounce: 0.3, lurch: 9, shove: 3.4, again: 1.5, scrub: 0.5, slide: 0.3, spring: 60, stuck: 2.5, damp: { easy: 16, medium: 11, hard: 6.5 }, kick: { easy: 0.3, medium: 0.55, hard: 0.95 } };
+let bumps = store('raceBumps', 'shunt') === 'classic' ? 'classic' : 'shunt';
+const shunting = () => (window.__bumps || bumps) === 'shunt';   // (__bumps: testing only)
+const field = () => race.field || (race.field = [player, ...rivals]);   // (every car in the race, you first)
+const pairLen = (a, b) => (a.design.L + b.design.L) / 2 * SHUNT.len, pairWid = (a, b) => (a.design.W + b.design.W) / 2 * SHUNT.wid;
+// keep cars from driving through each other (h: the length of this step of the driving, in seconds)
+function collisions(h = 0.01) { if (shunting()) shuntBumps(h); else classicBumps(); }
+// what a car carries for the bumps: which way it points, a sideways push that is dying away (yours only: a rival's
+// goes into its own sideways speed), the twitch of the nose, how much speed it has just been given, and when it last
+// made a noise
+const shuntOf = c => c.sh || (c.sh = { fx: 1, fz: 0, pvx: 0, pvz: 0, tw: 0, twV: 0, got: 0, gotSide: 0, fxAt: -9, still: false, hit: false, touch: 0, touching: false, ghost: false });
+// A bump changes car c's speed by j metres a second in the direction (ux, uz). vu is how fast the car was already going
+// that way (negative: it was driving INTO the bump). Stopping a car driving into a bump is never capped: that is what
+// keeps cars out of each other. What is left over is speed the car is GIVEN, and that is capped (SHUNT.lurch nose to
+// tail, SHUNT.shove side to side). Along the car the change goes into its speed; across the car it is a sideways push.
+function shuntPush(c, ux, uz, j, nose, vu) {
+    const S = c.sh; if (S.still || !(j > 0)) return;
+    const own = Math.min(j, Math.max(0, -vu)), key = nose ? 'got' : 'gotSide', given = Math.min(j - own, Math.max(0, (nose ? SHUNT.lurch : SHUNT.shove) - S[key]));
+    S[key] += given; j = own + given;
+    const jl = j * (ux * S.fx + uz * S.fz), jx = j * ux - jl * S.fx, jz = j * uz - jl * S.fz;
+    c.v = Math.max(c.isPlayer ? -6 : 0, c.v + jl - (nose ? 0 : Math.min(1.5, own * SHUNT.scrub) * Math.sign(c.v)));   // (driving into the side of a car scrubs off some of your own speed)
+    if (c.isPlayer) { S.pvx += jx; S.pvz += jz; }
+    else { const n = samples[c.idx].n; c.latV = Math.max(-6, Math.min(6, c.latV + jx * n.x + jz * n.z)); }
+}
+// move car c by (mx, mz) metres (a rival runs on its line round the lap, so its place along and across the road moves too)
+function shuntMove(c, mx, mz) {
+    c.x += mx; c.z += mz;
+    if (!c.isPlayer) { const S = c.sh, n = samples[c.idx].n; c.d += mx * S.fx + mz * S.fz; c.lat += mx * n.x + mz * n.z; S.hit = true; }
+}
+function shuntBumps(h) {
+    const all = race.ff ? rivals : field(), go = race.phase === 'go' || race.phase === 'done', ease = Math.max(0, 1 - h / SHUNT.again), st = race.shunt || (race.shunt = { n: 0, deep: 0, hold: 0, hardest: 0, mine: 0 });
+    for (const c of all) {
+        const S = shuntOf(c); S.fx = Math.cos(c.heading); S.fz = -Math.sin(c.heading); S.hit = false; S.touching = false;
+        S.still = !go;
+        S.got *= ease; S.gotSide *= ease;
+        // (a rival held nearly still against other cars for SHUNT.stuck seconds stops being bumped by the other rivals,
+        // and passes through them until it is going again: at the city's square corners a knot of rivals could
+        // otherwise hold each other still for good. A car parked on the road must not hold the whole field up.)
+        if (!c.isPlayer) { if (S.touch > SHUNT.stuck && c.v < 4) S.ghost = true; else if (S.ghost && c.v > 9) S.ghost = false; }
+    }
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) {
+        const a = all[i], b = all[k], dx = b.x - a.x, dz = b.z - a.z;
+        if (dx * dx + dz * dz > 36) continue;   // (far apart)
+        const A = a.sh, B = b.sh;
+        if (!a.isPlayer && !b.isPlayer && (A.ghost || B.ghost)) continue;   // (a rival that has been stuck: see above)
+        // the way the pair is going (if they point opposite ways, the first car's way), and the way across it
+        let fx = A.fx + B.fx, fz = A.fz + B.fz; const fl = Math.hypot(fx, fz); if (fl < 0.5) { fx = A.fx; fz = A.fz; } else { fx /= fl; fz /= fl; }
+        const along = dx * fx + dz * fz, across = dz * fx - dx * fz, pl = pairLen(a, b) - Math.abs(along), pw = pairWid(a, b) - Math.abs(across);
+        if (pl <= 0 || pw <= 0) continue;
+        // nose to tail, or side to side? Whichever overlap is the smaller is the way out. (nx, nz): from a towards b.
+        const nose = pl < pw, sg = (nose ? along : across) >= 0 ? 1 : -1, nx = (nose ? fx : -fz) * sg, nz = (nose ? fz : fx) * sg, pen = nose ? pl : pw;
+        const wa = A.still ? 0 : 1, wb = B.still ? 0 : 1, w = wa + wb; if (!w) continue;
+        A.touching = B.touching = true;
+        // how fast each is going along that line (its speed along itself, plus its sideways speed), and so how fast they are closing
+        const an = a.isPlayer ? null : samples[a.idx].n, bn = b.isPlayer ? null : samples[b.idx].n;
+        const avx = A.fx * a.v + (an ? an.x * a.latV : A.pvx), avz = A.fz * a.v + (an ? an.z * a.latV : A.pvz), bvx = B.fx * b.v + (bn ? bn.x * b.latV : B.pvx), bvz = B.fz * b.v + (bn ? bn.z * b.latV : B.pvz);
+        const aIn = avx * nx + avz * nz, bIn = -(bvx * nx + bvz * nz), closing = aIn + bIn, dv = Math.abs(a.v - b.v);
+        // Taking the overlap out: the car that drove into the other is the one put back (both, in the share they drove
+        // in; half each if neither did). So you cannot bulldoze a car along or aside just by leaning on it: it has to
+        // be given speed by a bump, and that is capped.
+        const ia = Math.max(0, aIn) * wa, ib = Math.max(0, bIn) * wb, sa = ia + ib > 0.05 ? ia / (ia + ib) : wa / w;
+        shuntMove(a, -nx * pen * sa, -nz * pen * sa); shuntMove(b, nx * pen * (1 - sa), nz * pen * (1 - sa));
+        if (pass) continue;   // (the second look only takes out any overlap the first one made with a third car)
+        st.deep = Math.max(st.deep, pen);
+        if (closing > 0) {
+            const j = (1 + (closing > 1.5 ? SHUNT.bounce : 0)) * closing / w;   // (equal weights: half each. A car that can't be moved gives it all back)
+            shuntPush(a, -nx, -nz, j * wa, nose, -aIn); shuntPush(b, nx, nz, j * wb, nose, -bIn);
+            // a side bump twitches the nose away from where it was hit (it straightens by itself: see below)
+            if (!nose && closing > 0.8) {
+                const size = Math.min(1, closing / 3) * Math.min(1, Math.abs(along) / 1.5) * SHUNT.kick[difficulty], turn = (along >= 0 ? 1 : -1) * sg;
+                if (a.isPlayer) A.twV += turn * size; else if (wa) a.heading += turn * size * 0.03;
+                if (b.isPlayer) B.twV += turn * size; else if (wb) b.heading += turn * size * 0.03;
+            }
+        }
+        if (race.ff) continue;   // (out of sight: nothing to see or hear, and no marks)
+        // what you see and hear (looks only): a thump, a shake, the bodies jolt on their springs, sparks from a hard one;
+        // and the marks it leaves (damage.js), counted the way the Classic bumps count them
+        const human = a.isPlayer || b.isPlayer, now = race.raceTime;
+        if (closing > 1.2 && now - Math.max(A.fxAt, B.fxAt) > 0.22) {
+            A.fxAt = B.fxAt = now; st.n++; st.hardest = Math.max(st.hardest, closing); if (human) st.mine++;
+            const cx = (a.x + b.x) / 2, cz = (a.z + b.z) / 2, far = Math.hypot(cx - player.x, cz - player.z);
+            if (far < 60) { bump(Math.max(0.12, Math.min(0.5, closing / 22)) / (1 + far / 12)); jolt(a, Math.min(0.4, 0.1 + closing / 30)); jolt(b, Math.min(0.4, 0.1 + closing / 30)); }
+            if (human) { efx.bump(Math.min(0.55, 0.12 + closing / 28)); if (closing > 4) efx.sparksAt(cx, 0.5, cz, -nx, -nz, 14); }
+        }
+        if (human) crash(a, b, nx, nz, Math.max(closing, dv));
+        else if (closing > 0.5) crash(a, b, nx, nz, Math.min(5, Math.max(closing, dv * 0.5)));   // (rivals never mark each other hard enough to lose a part)
+    }
+    for (const c of all) {
+        const S = c.sh;
+        S.touch = S.touching ? S.touch + h : 0; if (S.touch > st.hold) st.hold = S.touch;   // (for testing: the longest any car has been held against another)
+        if (c.isPlayer) {
+            if (!go) { S.pvx = S.pvz = S.tw = S.twV = 0; continue; }
+            // the sideways push carries the car across the road and dies away; the twitch of the nose swings back and settles
+            if (S.pvx || S.pvz) { c.x += S.pvx * h; c.z += S.pvz * h; const k = Math.max(0, 1 - h / SHUNT.slide); S.pvx *= k; S.pvz *= k; if (Math.abs(S.pvx) + Math.abs(S.pvz) < 0.01) S.pvx = S.pvz = 0; }
+            if (S.tw || S.twV) {
+                S.twV += (-SHUNT.spring * S.tw - SHUNT.damp[difficulty] * S.twV) * h; const turn = S.twV * h; S.tw += turn; c.heading += turn;
+                if (Math.abs(S.tw) < 1e-4 && Math.abs(S.twV) < 1e-3) { c.heading -= S.tw; S.tw = S.twV = 0; }
+            }
+        } else if (S.hit) {   // a rival that was pushed: never through a wall
+            const lim = HW + RUNOFF - 1.15;
+            if (c.lat > lim) { c.lat = lim; if (c.latV > 0) c.latV = 0; } else if (c.lat < -lim) { c.lat = -lim; if (c.latV < 0) c.latV = 0; }
+        }
+    }
+}
+// The Classic bumps: the game as it was before the shunts. Kept whole, so "Classic" in the menu is exactly the old game.
+function classicBumps() {
     const all = race.ff ? rivals : [player, ...rivals];   // (ff: the rivals finishing their race quickly, see classify)
     for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
         const a = all[i], b = all[j], dx = b.x - a.x, dz = b.z - a.z, dist = Math.hypot(dx, dz), min = 2.6;
@@ -619,7 +785,40 @@ function updateCars(dt) {
             w.userData.spin.rotation.z = side > 0 ? -r.wheelSpin : r.wheelSpin;
             w.rotation.y = (side < 0 ? Math.PI : 0) + (front ? r.steer : 0);
         }
+        if (r.susp && r.susp.wobOn) for (let i = 0; i < r.model.wheels.length; i++) r.model.wheels[i].rotation.y += r.susp.toe[i];   // (a bent wheel wags as it turns)
         updateSuspension(r, dt, race && race.replay ? null : roadHeight);   // (replays: the body still leans and dips, without road bumps)
+        lockSmoke(r, dt);
+    }
+}
+// TYRE SMOKE FROM A LOCKED WHEEL (looks only: the brakes and the grip are never touched). Now and then, when a car brakes
+// as hard as it can from speed, one front tyre (the inside one, if it is turning) smokes for a moment. Worked out from how
+// the car is seen to slow, so it is the same for you, the rivals and a replay. Not in the wet or the snow, not on the
+// grass, not on Low graphics, and only for cars near the camera. Its dice are its own (see damage.js).
+const LOCK = { speed: 26, rest: 2.5, every: 0.04, near: 85 * 85 };
+function lockSmoke(r, dt) {
+    const s = r.susp; if (!s || !dmg.level || !(dt > 0)) return;
+    const from = -Math.max(9, r.perf.brake * 0.95);   // (this car's own hardest braking)
+    const hard = s.accel < from && r.v > LOCK.speed && !r.onGrass && weatherKind === 'sunny';
+    s.lockRest = Math.max(0, (s.lockRest || 0) - dt);
+    if (hard && !s.lockWas && !s.lockRest) {
+        s.lockRest = LOCK.rest;
+        const dx = r.x - camera.position.x, dz = r.z - camera.position.z;
+        if (fxRandom() < (r.isPlayer ? Math.max(0.2, Math.min(0.5, (r.v - 20) / 80)) : 0.2) && (r.isPlayer || dx * dx + dz * dz < LOCK.near)) {
+            s.lockT = 0.26 + fxRandom() * 0.2; s.lockE = 0;
+            s.lockSide = Math.abs(r.steer) > 0.02 ? Math.sign(r.steer) : fxRandom() < 0.5 ? 1 : -1;   // (r.steer: positive is left; the wheel on the inside of the turn carries least weight)
+        }
+    }
+    s.lockWas = hard;
+    if (!(s.lockT > 0)) return;
+    if (s.accel > -6 || r.v < 10) { s.lockT = 0; return; }
+    s.lockT -= dt; s.lockE += dt;
+    if (s.lockE < LOCK.every) return;
+    s.lockE = 0;
+    const c = Math.cos(r.heading), sn = Math.sin(r.heading);
+    for (const w of r.model.wheels) {
+        if (!w.userData.front || w.userData.side * s.lockSide > 0) continue;   // (side: +1 is the car's right)
+        const lx = w.position.x - 0.25, lz = w.userData.side * Math.abs(w.position.z);
+        dmg.puff(r.x + lx * c + lz * sn, 0.22, r.z - lx * sn + lz * c, c * r.v * 0.45, -sn * r.v * 0.45, 0.5, 0.4, 0.7);
     }
 }
 // How high the ground is under a wheel: flat road with the faintest ripple, ridged kerbs on the corners, bumpy grass
@@ -676,13 +875,13 @@ function updateGhost() {
 function classify() {
     const before = [player, ...rivals].map(progressOf);
     const keep = rivals.map(r => ({ x: r.x, z: r.z, heading: r.heading, v: r.v, steer: r.steer, d: r.d, idx: r.idx, lap: r.lap, lapStart: r.lapStart, finished: r.finished,
-        best: r.best, half: r.half, lat: r.lat, latV: r.latV, lineStart: r.lineStart, nLaps: r.laps.length }));
+        best: r.best, half: r.half, lat: r.lat, latV: r.latV, lineStart: r.lineStart, nLaps: r.laps.length, waited: r.waited, sh: r.sh ? { ...r.sh } : undefined }));
     const t0 = race.raceTime, clock = performance.now(); race.ff = true;
     for (let i = 0; i < 40000; i++) {                           // (at most 400 more seconds of racing)
         let racing = false; for (const r of rivals) if (r.finished == null) { racing = true; break; }
         if (!racing) break;
         for (const r of rivals) driveRival(r, 0.01);
-        collisions(); race.raceTime += 0.01;
+        collisions(0.01); race.raceTime += 0.01;
     }
     const rows = [player, ...rivals].map((c, k) => ({ k, c, name: k === 0 ? 'You' : TEAM_NAMES[(k - 1) % TEAM_NAMES.length], colour: c.design.paint, total: c.finished,
         // lap 1 is timed from the green light (like a real race), so the laps add up to the race time
@@ -699,6 +898,10 @@ function finishRace() {
     clearTimeout(flashTimer); document.getElementById('race-flash').classList.remove('show');
     race.results = classify();
     const pos = race.results.findIndex(row => row.k === 0) + 1;
+    // a win: the trackside camera by the line shows you crossing it (it has usually begun a moment before the line: see
+    // winCut). The results wait, and the podium follows as soon as the shot is over. Any other place: no shot.
+    if (pos === 1 && !race.cut) startCut();
+    if (race.cut) { if (pos === 1) { race.cut.end = race.cut.t + CUT_AFTER; race.podiumAt = race.t + CUT_AFTER; race.tapeEnd = race.raceTime + CUT_AFTER; } else endCut(false); }
     const medal = ['🥇 Gold', '🥈 Silver', '🥉 Bronze'][pos - 1] || 'No medal this time';
     const medals = store('raceMedals', {}); const prev = medals[TRACK.id + '_' + difficulty];
     const before = medalPoints();
@@ -719,7 +922,7 @@ function finishRace() {
         ${next ? `<p class="small">Next unlock at ${next.pts} points: ${next.label}</p>` : ''}
         <div class="rr-actions">${actions}${PODIUM_BTN}</div></div>`;
     if (champ) { champScore(); const unlocks = race.sheet.extra.replace(/<p class="rr-medal">.*?<\/p>/, ''); el.innerHTML = champResultHtml(pos); race.sheet.extra += unlocks; }
-    el.hidden = false;
+    el.hidden = !!race.cut;   // (a winner's results come up with the podium, when the trackside shot is over)
 }
 
 // =====================================================================
@@ -770,6 +973,7 @@ function lapRows(row) {
 }
 function startPodium() {
     const rows = race.results, top = rows.slice(0, 3).filter(row => row.total != null), you = rows.findIndex(row => row.k === 0);
+    endCut(false);                             // (the winner's trackside shot ends here)
     race.podiumAt = null;
     race.podium = { t: 0, top, saveCam: camMode, party: you < 3 && !matchMedia('(prefers-reduced-motion: reduce)').matches };
     camMode = 0; applyCameraView();
@@ -940,10 +1144,16 @@ function placeReplayCamera(shot, R, dt) {
 //  CAMERA, HUD, MINIMAP, SOUND
 // =====================================================================
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+// "Camera shake" in the Race menu (kept as raceShake). Off stills every shake of the picture (bumps, kerbs, top speed)
+// and fixes the bonnet and cockpit cameras to the car itself instead of its springs.
+let camShake = store('raceShake', true) !== false;
+// a light shake of the camera while your car is on a kerb (metres, up and down: a couple of centimetres at most)
+function kerbRattle(r) { const k = camShake && r.susp ? r.susp.rattle : 0; return k ? Math.sin(elapsed * 83) * k * 0.02 + Math.sin(elapsed * 131 + 1) * k * 0.008 : 0; }
+// where the chase cameras sit behind the car, how high, and how far ahead they look (0: chase, otherwise the close one)
+const chaseSpot = m => m === 0 ? (TRACK.theme === 'city' ? [6.8, 4.2, 6] : [8.5, 3.4, 6]) : [5.2, 2.0, 8];
 function placeCamera(snap = false, dt = 0.016) {
     const r = player, fx = Math.cos(r.heading), fz = -Math.sin(r.heading);
-    const city = TRACK.theme === 'city';
-    const [back, up, ahead] = camMode === 0 ? (city ? [6.8, 4.2, 6] : [8.5, 3.4, 6]) : [5.2, 2.0, 8];
+    const [back, up, ahead] = chaseSpot(camMode);
     const want = new THREE.Vector3(r.x - fx * back, up, r.z - fz * back);
     const look = new THREE.Vector3(r.x + fx * ahead, 0.9, r.z + fz * ahead);
     if (snap) { camPos.copy(want); camLook.copy(look); }
@@ -954,9 +1164,10 @@ function placeCamera(snap = false, dt = 0.016) {
         const turn = camMode === 3 ? r.steer * 0.35 : 0;
         const ahead = new THREE.Vector3(eye.x + Math.cos(turn) * 10, eye.y - (ck.drop ? ck.drop[camMode - 2] : camMode === 3 ? 0.75 : r.design.cabin[0] < 0.33 ? 1.9 : 1.25), eye.z - Math.sin(turn) * 10);   // (low bonnets: look a little more down, so the bonnet shows)
         // the camera rides with the body (like a camera fixed inside a real car), so the dash and bonnet stay still in view
-        r.holder.updateMatrixWorld(); const onBody = r.susp ? r.susp.sprung : r.holder; onBody.localToWorld(eye); onBody.localToWorld(ahead);
+        // ("Camera shake: Off" fixes it to the car itself instead, so it never dips, leans or bounces)
+        r.holder.updateMatrixWorld(); const onBody = camShake && r.susp ? r.susp.sprung : r.holder; onBody.localToWorld(eye); onBody.localToWorld(ahead);
         camera.position.copy(eye);
-        if (efx) { const [sx, sy] = efx.shakeOffset(r.v / r.perf.vmax, elapsed); camera.position.y += sy * 0.25; ahead.x += sx * 0.5; }
+        if (efx) { const [sx, sy] = efx.shakeOffset(r.v / r.perf.vmax, elapsed); camera.position.y += sy * 0.25 + kerbRattle(r) * 0.35; ahead.x += sx * 0.5; }
         camera.lookAt(ahead);
         camera.fov = (camMode === 3 ? 66 : 62) + Math.min(10, Math.max(0, r.v - 30) * 0.18); camera.updateProjectionMatrix();
         if (camMode === 3) { const gs = gearState(r), u = window.getUnits ? window.getUnits() : 'mph'; ck.update({ steer: r.steer, speed: Math.abs(r.v) * (u === 'mph' ? 2.23694 : 3.6), mps: Math.abs(r.v), rpm: 0.18 + gs.inGear * 0.78, gear: gs.gear, weather: weatherKind }, dt); }
@@ -968,7 +1179,7 @@ function placeCamera(snap = false, dt = 0.016) {
     else if (window.__camSun) { const d = sun.userData.dir; camPos.set(r.x - Math.cos(r.heading) * 7, 2.2, r.z + Math.sin(r.heading) * 7); camLook.set(camPos.x + d.x * 50 + window.__camSun * 20, camPos.y + d.y * 50 - 12, camPos.z + d.z * 50); }   // testing only: look towards the sun
     else if (window.__aerial) { camPos.set(r.x + window.__aerial * 0.6, window.__aerial, r.z + window.__aerial * 0.6); camLook.set(r.x, 0, r.z); }   // testing only
     camera.position.copy(camPos);
-    if (efx) { const [sx, sy] = efx.shakeOffset(r.v / r.perf.vmax, elapsed); camera.position.x += sx; camera.position.y += sy; }
+    if (efx) { const [sx, sy] = efx.shakeOffset(r.v / r.perf.vmax, elapsed); camera.position.x += sx; camera.position.y += sy + kerbRattle(r); }
     camera.lookAt(camLook);
     camera.fov = 60 + Math.min(14, Math.max(0, r.v - 30) * 0.25) + (r.slip ? 3 : 0); camera.updateProjectionMatrix();
 }
@@ -1127,6 +1338,148 @@ function stopEngine() {
 }
 
 // =====================================================================
+//  THE GRID FLYOVER (races only: a short aerial shot of the whole field, just before the lights)
+// =====================================================================
+// The camera starts high up ahead of pole, looking back at the grid; sweeps low over the lights gantry; glides down the line
+// of cars; swings round your own car and settles exactly where your race camera sits. Only then do the lights start.
+// Nothing drives while it plays (the race clock, the lights and the tape haven't begun), and a tap or a key skips it.
+// The path is laid out along the road itself (metres along it, metres across, metres up), so it bends with the track
+// and stays between the walls on every circuit, wherever your car is on the grid.
+// (Brought over from the sister game, Formula for Victory.)
+const GRID_CAM_TIME = 6, GRID_CAM_GRACE = 0.35;    // seconds: the whole shot; how long before a tap can skip it (so the tap that started the race doesn't)
+const gcA = new THREE.Vector3(), gcB = new THREE.Vector3(), gcEnd = new THREE.Vector3(), gcEndLook = new THREE.Vector3();
+// a smooth curve through timed points [t, a, b, c] (it passes through every point, and comes gently to rest at the last)
+function gridCurve(keys, t, out) {
+    let i = 0; while (i < keys.length - 2 && t > keys[i + 1][0]) i++;
+    const k0 = keys[i], k1 = keys[i + 1], span = k1[0] - k0[0], u = Math.max(0, Math.min(1, (t - k0[0]) / span)), u2 = u * u, u3 = u2 * u;
+    for (let c = 1; c <= 3; c++) {
+        const slope = j => j === keys.length - 1 ? 0 : j === 0 ? (keys[1][c] - keys[0][c]) / (keys[1][0] - keys[0][0]) : (keys[j + 1][c] - keys[j - 1][c]) / (keys[j + 1][0] - keys[j - 1][0]);
+        out[c - 1] = (2 * u3 - 3 * u2 + 1) * k0[c] + (u3 - 2 * u2 + u) * span * slope(i) + (-2 * u3 + 3 * u2) * k1[c] + (u3 - u2) * span * slope(i + 1);
+    }
+    return out;
+}
+const calmMotion = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+function startGridCam() {
+    if (mode !== 'race' || calmMotion() || window.__noGridCam) return;    // (a time trial goes straight to the lights; so does a device set to reduce motion. __noGridCam: testing only)
+    const pole = Math.max(...rivals.map(r => r.d), player.d), last = Math.min(...rivals.map(r => r.d), player.d), pd = player.d, pl = player.lat;
+    const side = pl > 0 ? -1 : 1, mid = (pole + last) / 2;             // the camera comes down the other column from yours
+    const reach = Math.min(16, Math.max(0, pole - pd) + 4);            // (from near the front of the grid there is less of it to glide down)
+    const L = GRID_CAM_TIME;
+    race.phase = 'grid';
+    race.grid = {
+        t: 0, saveCam: camMode, hold: null,
+        // [seconds, metres along the road (0 = the start line), metres across it, metres above it]
+        // (it skims over the gantry's beam, whose top is 7.7 m up: passing under it, the dark beam filled the top of the picture)
+        cam: [[0, pole + 48, 0, 14.5], [L * 0.25, 0, 0, 9.5], [L * 0.5, pd + reach, side * 1.3, 4.1], [L * 0.65, pd + 2, side * 3.3, 3.5], [L * 0.85, pd - 5.5, pl + side * 5, 3.6], [L, pd - 8.2, pl, 3.1]],
+        // (the swing round your car starts a little sooner and looks a little ahead of it, so it turns at most about 90 degrees a second)
+        look: [[0, mid + 8, 0, 0.6], [L * 0.25, Math.min(mid, pd + reach + 6), 0, 0.6], [L * 0.5, pd + 3, pl * 0.5, 0.7], [L * 0.65, pd + 0.8, pl, 0.7], [L * 0.85, pd + 1.6, pl, 0.65], [L, pd + 7, pl, 0.8]]
+    };
+    camMode = 0; applyCameraView();                                    // (seen from outside until it settles, whatever view you chose)
+    world.lightMats.forEach(m => { m.emissiveIntensity = 0; });
+    let hint = document.getElementById('race-skip'), veil = document.getElementById('race-veil');
+    if (!hint) { hint = document.createElement('div'); hint.id = 'race-skip'; hint.className = 'race-skip'; hint.textContent = 'Tap to skip'; document.getElementById('race-flash').after(hint); }
+    if (!veil) { veil = document.createElement('div'); veil.id = 'race-veil'; veil.className = 'race-veil'; document.getElementById('race-hud').before(veil); }
+    veil.style.transition = 'none'; veil.style.opacity = 0;
+    document.getElementById('race-stage').classList.add('grid-cam');
+    placeGridCam();
+}
+// a point on the road's own map (along, across, up) as a place in the world; never through a wall or the ground
+function gridPoint(v, out) {
+    const lim = HW + RUNOFF - 1.2, p = pathAt(v[0], Math.max(-lim, Math.min(lim, v[1])), 0);
+    return out.set(p.x, Math.max(0.7, v[2]), p.z);
+}
+const gcV = [0, 0, 0];
+function placeGridCam() {
+    const G = race.grid, t = Math.min(GRID_CAM_TIME, G.hold ?? G.t), r = player;
+    // where your race camera will sit (the bonnet and cockpit views are reached from the close chase view, through a quick fade)
+    const fx = Math.cos(r.heading), fz = -Math.sin(r.heading), [back, up, ahead] = chaseSpot(G.saveCam === 0 ? 0 : 1);
+    gcEnd.set(r.x - fx * back, up, r.z - fz * back); gcEndLook.set(r.x + fx * ahead, 0.9, r.z + fz * ahead);
+    gridPoint(gridCurve(G.cam, t, gcV), gcA); gridPoint(gridCurve(G.look, t, gcV), gcB);
+    // over the last part the path melts into that exact spot, so there is no jump when the race camera takes over
+    let w = Math.max(0, Math.min(1, (t / GRID_CAM_TIME - 0.68) / 0.32)); w = w * w * w * (w * (w * 6 - 15) + 10);
+    camPos.copy(gcA).lerp(gcEnd, w); camLook.copy(gcB).lerp(gcEndLook, w);
+    camera.position.copy(camPos); camera.lookAt(camLook);
+    const open = Math.min(1, t / (GRID_CAM_TIME * 0.5)); camera.fov = 50 + 10 * w + 6 * (1 - open) * (1 - open); camera.updateProjectionMatrix();   // a wide view of the whole grid at first
+    const inside = G.saveCam >= 2, veil = document.getElementById('race-veil');
+    if (veil) veil.style.opacity = inside ? Math.max(0, Math.min(1, (t - (GRID_CAM_TIME - 0.3)) / 0.26)).toFixed(2) : 0;
+}
+// the flyover is over (or was skipped): your own camera takes over and the lights begin, exactly as they always have
+function endGridCam(leaving = false) {
+    if (!race || !race.grid) return;
+    const G = race.grid; race.grid = null; camMode = G.saveCam;
+    document.getElementById('race-stage').classList.remove('grid-cam');
+    const veil = document.getElementById('race-veil');
+    if (veil) { veil.style.transition = leaving || +veil.style.opacity === 0 ? 'none' : 'opacity .4s'; void veil.offsetWidth; veil.style.opacity = 0; }
+    if (leaving) { applyCameraView(); return; }
+    race.phase = 'lights'; race.t = 0;
+    applyCameraView(); placeCamera(true);
+}
+function skipGridCam() { if (race && race.grid && !race.paused && race.grid.t > GRID_CAM_GRACE) endGridCam(); }
+function gridFrame(dt) {
+    const G = race.grid;
+    if (G.hold == null) G.t += Math.max(0, dt);
+    updateCars(dt);
+    if (G.t >= GRID_CAM_TIME) endGridCam(); else placeGridCam();
+    updateEngine();
+    followSun(camLook.x, camLook.z);          // (the shadows follow what the camera is looking at, not your car at the back)
+    world.update(dt); updateEffects(dt);
+    hud(); drawMap();
+    drawFrame();
+}
+
+// =====================================================================
+//  THE WINNER'S SHOT. If you are about to WIN, the picture cuts to a low trackside camera just past the finish line, to
+//  show your car flashing under the gantry and across the line. A moment later the podium takes over, with its confetti
+//  and lap times, just as it always has (see THE PODIUM). No other finishing place gets the shot, and nor does a device
+//  set to reduce motion. It is only a camera: you are still driving the car, and the driving is not changed in any way.
+//  (Brought over from the sister game, Formula for Victory.)
+// =====================================================================
+const CUT_AFTER = 1.3, CUT_BEFORE = 0.7, CUT_LONGEST = 3.2;   // seconds the shot stays after the line; about how long before the line it begins; the longest it can wait for you to reach the line
+// Are you about to win? On the last lap, in the lead, and less than a second from the line: the shot begins.
+function winCut() {
+    const r = player;
+    if (mode !== 'race' || race.cut || race.phase !== 'go' || r.finished != null || r.lap !== raceLaps() - 1 || !r.half || r.idx < N * 0.9) return;
+    const left = trackLen - samples[r.idx].d;
+    if (r.v < 12 || left > Math.max(14, Math.min(80, r.v * CUT_BEFORE))) return;
+    const mine = progressOf(r); for (const o of rivals) if (o.finished != null || progressOf(o) >= mine) return;
+    startCut();
+}
+function startCut() {
+    if (window.__noCut || calmMotion() || race.replay) return;   // (__noCut: testing only)
+    // the camera: just inside the barrier, a little way past the line, low down, on the side away from your car
+    const side = player.lastLat > 0 ? -1 : 1, at = pathAt(15, side * (HW + Math.min(RUNOFF, 3.5) - 0.9), 0), s0 = samples[0];
+    race.cut = { t: 0, end: null, saveCam: camMode, look: new THREE.Vector3(), pos: new THREE.Vector3(at.x, 1.25, at.z), aim: new THREE.Vector3(s0.p.x, 2.6, s0.p.z) };
+    camMode = 0; applyCameraView();                                    // (seen from outside, whatever view you chose)
+    cutCamera(0, true);
+    document.getElementById('race-stage').classList.add('win-cut');
+}
+// the shot is over (or the race is being left): your own camera comes back
+function endCut(show = true) {
+    if (!race || !race.cut) return;
+    camMode = race.cut.saveCam; race.cut = null; document.getElementById('race-stage').classList.remove('win-cut');
+    if (player) { applyCameraView(); placeCamera(true); }
+    if (show && race.phase === 'done' && !race.replay) document.getElementById('race-result').hidden = false;
+}
+// It looks back up the road, between your car and the gantry over the line, so the car comes into the picture under the
+// lights and flashes past.
+const cutAim = new THREE.Vector3();
+function cutCamera(dt, snap = false) {
+    const K = race.cut, r = player, s = samples[0];
+    // (how far along the road the car is from the camera: the look only follows it from 40 m away to 2 m short of the
+    // camera, so the car leaves the picture at speed instead of spinning the camera round after it)
+    const fx = Math.cos(s.heading), fz = -Math.sin(s.heading), along = (r.x - K.pos.x) * fx + (r.z - K.pos.z) * fz, hold = Math.max(-40, Math.min(-2, along)) - along;
+    cutAim.set(r.x + fx * hold, 0.7, r.z + fz * hold).lerp(K.aim, camera.aspect < 1 ? 0.6 : 0.42);   // (an upright phone's picture is narrow: it keeps nearer the gantry)
+    if (snap) K.look.copy(cutAim); else K.look.lerp(cutAim, Math.min(1, dt * 9));
+    camera.position.copy(K.pos); camera.lookAt(K.look); camera.fov = camera.aspect < 1 ? 58 : 44; camera.updateProjectionMatrix();
+    camPos.copy(camera.position); camLook.copy(K.look);
+}
+function cutFrame(dt) {
+    const K = race.cut; K.t += dt;
+    if (K.end != null ? K.t >= K.end : K.t > CUT_LONGEST) { endCut(); return false; }
+    cutCamera(dt); return true;
+}
+
+// =====================================================================
 //  MAIN LOOP
 // =====================================================================
 // smoke when sliding, dust on the grass, speed lines, headlights
@@ -1146,7 +1499,8 @@ function updateEffects(dt) {
     }
     if (weather) weather.update(dt, camera.position, r.v * fwdX, r.v * fwdZ);
     efx.update(dt); dmg.update(dt);
-    efx.drawSpeedLines(r.v / r.perf.vmax, r.slip, dt);
+    const shot = !!(race.grid || race.cut);      // (the opening and closing shots are seen from the trackside: no speed lines)
+    efx.drawSpeedLines(shot ? 0 : r.v / r.perf.vmax, shot ? false : r.slip, dt);
     efx.lensDrops(dt, weatherKind === 'rain' && camMode < 2);
     if (headlight && headlight.visible) {
         headlight.position.set(r.x + fwdX * 1.8, 1.0, r.z + fwdZ * 1.8);
@@ -1176,6 +1530,7 @@ function frame(now) {
     if (!race || race.paused) { if (sky) sky.position.copy(camera.position); drawFrame(); return; }
     if (race.replay) { replayFrame(dt); return; }
     if (race.podium) { podiumFrame(dt); return; }
+    if (race.grid) { gridFrame(dt); return; }
     race.t += dt;
     if (race.podiumAt != null && race.t >= race.podiumAt) { startPodium(); podiumFrame(dt); return; }
     if (race.phase === 'lights') {
@@ -1191,7 +1546,7 @@ function frame(now) {
     }
     // fixed small steps keep the driving stable (the race clock ticks with them, so lap times are right to a hundredth of a second)
     const steps = Math.ceil(dt / 0.01), h = dt / steps, timed = race.phase === 'go' || race.phase === 'done';
-    for (let i = 0; i < steps; i++) { if (timed) race.raceTime += h; drivePlayer(h); rivals.forEach(r => driveRival(r, h)); collisions(); }
+    for (let i = 0; i < steps; i++) { if (timed) race.raceTime += h; drivePlayer(h); rivals.forEach(r => driveRival(r, h)); collisions(h); }
     // the replay tape: every car, ten times a second, from the start until a few seconds after you finish
     if ((race.phase === 'go' || race.phase === 'done') && (race.tapeEnd == null || race.raceTime < race.tapeEnd)) {
         race.tapeT = (race.tapeT || 0) + dt;
@@ -1202,7 +1557,11 @@ function frame(now) {
         while (race.recT >= 0.05) { race.recording.push([+player.x.toFixed(2), +player.z.toFixed(2), +player.heading.toFixed(3)]); race.recT -= 0.05; }
         updateGhost();
     }
-    updateCars(dt); placeCamera(false, dt); updateEngine();
+    winCut();
+    updateCars(dt);
+    if (player.susp.kerbHit > 0) { if (engine && engine.fx && soundOn) engine.fx.thump(player.susp.kerbHit); player.susp.kerbHit = 0; }   // (the soft thump of climbing a kerb)
+    if (!race.cut || !cutFrame(dt)) placeCamera(false, dt);
+    updateEngine();
     followSun(); world.update(dt); watchFrameRate(dt);
     updateEffects(dt);
     hud(); drawMap();
@@ -1221,7 +1580,7 @@ function bindControls() {
         btn.addEventListener('contextmenu', e => e.preventDefault());
     });
     const keys = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', Space: 'brake' };
-    window.addEventListener('keydown', e => { if (!isRacing()) return; if (keys[e.code]) { input[keys[e.code]] = true; e.preventDefault(); getAudioStart(); } if (e.code === 'KeyC') nextCamera(); if (e.code === 'Escape') togglePause(); });
+    window.addEventListener('keydown', e => { if (!isRacing()) return; if (race && race.grid && !e.repeat && e.code !== 'Escape' && e.code !== 'KeyC') skipGridCam(); if (keys[e.code]) { input[keys[e.code]] = true; e.preventDefault(); getAudioStart(); } if (e.code === 'KeyC') nextCamera(); if (e.code === 'Escape') togglePause(); });
     window.addEventListener('keyup', e => { if (keys[e.code]) input[keys[e.code]] = false; });
     window.addEventListener('blur', () => { Object.keys(input).forEach(k => { if (k !== 'tilt') input[k] = false; }); });
 }
@@ -1282,6 +1641,10 @@ function renderMenu() {
             <div class="opts">${Object.entries(WEATHERS).map(([k, v]) => `<button class="opt ${k === weatherKind ? 'active' : ''}" data-weather="${k}">${{ sunny: '☀️', rain: '🌧️', snow: '❄️' }[k]} ${v}</button>`).join('')}</div></div>
         <div class="panel how"><h3>Graphics</h3><p>Higher quality looks better; lower is smoother on older tablets. Auto starts at a sensible level and steps down if racing gets jerky.</p>
             <div class="opts">${['auto', 'low', 'medium', 'high'].map(k => `<button class="opt ${k === qualitySetting ? 'active' : ''}" data-quality="${k}">${k === 'auto' ? `Auto (${SC.QUALITY[quality].label})` : SC.QUALITY[k].label}</button>`).join('')}</div></div>
+        <div class="panel how"><h3>Bumps</h3><p><b>Shunt:</b> cars push each other about like real ones, so a bump can shove you forwards or across the road, and the rivals leave each other room. <b>Classic:</b> the gentler bumps the game had before.</p>
+            <div class="opts">${[['shunt', 'Shunt'], ['classic', 'Classic']].map(([k, v]) => `<button class="opt ${k === bumps ? 'active' : ''}" data-bumps="${k}">${v}</button>`).join('')}</div></div>
+        <div class="panel how"><h3>Camera shake</h3><p>The picture shakes a little on kerbs and bumps, and the view from the car dips and leans with it. Off keeps the picture steady.</p>
+            <div class="opts">${[[true, 'On'], [false, 'Off']].map(([k, v]) => `<button class="opt ${k === camShake ? 'active' : ''}" data-shake="${k ? 'on' : 'off'}">${v}</button>`).join('')}</div></div>
         <div class="panel how"><h3>How to drive</h3><p><b>Tablet and phone:</b> hold the arrow buttons on the left to steer, and the pedals on the right to go and brake. You can also turn on tilt steering. <b>Driving help</b> (on at the start) slows you down before tight corners and nudges you back onto the road. <b>Laptop:</b> arrow keys or W A S D, C changes the camera, Esc pauses.</p></div>`;
 }
 function onMenuClick(e) {
@@ -1295,6 +1658,8 @@ function onMenuClick(e) {
         qualitySetting = b.dataset.quality; storeSet('raceQuality', qualitySetting);
         applyQuality(qualitySetting === 'auto' ? SC.guessQuality() : qualitySetting); renderMenu(); return;
     }
+    if (b.dataset.bumps) { bumps = b.dataset.bumps === 'classic' ? 'classic' : 'shunt'; storeSet('raceBumps', bumps); renderMenu(); return; }
+    if (b.dataset.shake) { camShake = b.dataset.shake !== 'off'; storeSet('raceShake', camShake); efx.still = !camShake; renderMenu(); return; }
     if (b.dataset.race === 'start-champ') { startChampionship(); return; }
     if (b.dataset.race === 'start-race' || b.dataset.race === 'start-trial') { champ = null; mode = b.dataset.race === 'start-race' ? 'race' : 'trial'; showStage(); }
 }
@@ -1307,6 +1672,7 @@ function showStage() {
     resize(); setupRace(); startEngine();
 }
 function showMenu() {
+    endGridCam(true); endCut(false);
     stopEngine(); leavePodium(); race = null;
     document.getElementById('race-stage').hidden = true;
     document.getElementById('race-menu').hidden = false;
@@ -1538,6 +1904,7 @@ function setAtmosphere(theme) {
     SC.setTreeLight(th);
     renderer.toneMappingExposure = th.light.exposure;
     if (headlight) headlight.visible = carGlow.visible = timeOfDay === 'night';
+    if (dmg) dmg.tone = timeOfDay === 'night' ? 0.5 : timeOfDay === 'sunset' ? 0.8 : 1;   // (dust and smoke are darker in the dark)
     // glowing things (lamps, lit windows, tail lights) glow brighter in the dark
     world.group.traverse(o => { if (o.material) [].concat(o.material).forEach(m => {
         if (!m.emissive) return;
@@ -1583,6 +1950,7 @@ function applyWeatherToGround(kind) {
 function applyQuality(q) {
     if (probe && q !== quality) { probe.dispose(); probe = null; }   // (made again at the right size)
     quality = q; SC.setDetail(q !== 'low');
+    if (dmg) dmg.setLevel(q === 'low' ? 0 : q === 'medium' ? 1 : 2);   // (puffs of dust and smoke: none on Low, fewer on Medium)
     const Q = SC.QUALITY[q];
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.pixelRatio));
     const wantShadows = Q.shadows > 0;
@@ -1612,6 +1980,7 @@ function init() {
     const overlay = document.createElement('canvas'); overlay.className = 'race-fx';
     canvas.after(overlay);
     efx = new Effects(scene, overlay); weather = new Weather(scene); dmg = new Damage(scene);
+    efx.still = !camShake;
     // headlights for night races (one light that follows your car)
     headlight = new THREE.SpotLight(0xfff4e0, 60, 90, 0.45, 0.5, 1.4); headlight.visible = false;
     carGlow = new THREE.PointLight(0xc8d8ff, 18, 14, 1.6); carGlow.visible = false;   // like light from street lamps falling on your car
@@ -1627,6 +1996,7 @@ export function enter() {
         started = true;
         if (!init()) { document.getElementById('race-menu').innerHTML = `<div class="b-nogl" style="position:static"><h2>3D isn't available here</h2><p>This device or browser can't show 3D graphics, so racing can't open. Everything else in the app still works.</p></div>`; return; }
         document.getElementById('race-menu').addEventListener('click', onMenuClick);
+        document.getElementById('race-stage').addEventListener('pointerdown', e => { if (race && race.grid && !e.target.closest('.race-top, .race-panel')) skipGridCam(); });   // a tap skips the grid flyover
         document.getElementById('race-stage').addEventListener('click', e => {
             const b = e.target.closest('button'); if (!b) return;
             if (b.dataset.race === 'again') { stopReplay(); showStage(); }
@@ -1675,3 +2045,13 @@ export function testHit(k = 0, where = 'front', sev = 0.8, colour = '#FFB300') {
 export function results() { return race && race.results && race.results.map(row => ({ k: row.k, name: row.name, total: row.total, laps: row.laps })); }   // testing only
 export function damageDebug() { return { hits: race ? race.hits.length : 0, ffMs: race && race.ffMs, replayAt: race && race.replay ? [+race.replay.t.toFixed(1), race.replay.hit] : null, cars: [player, ...rivals].map(r => r.damage ? [r.damage.scuffs, r.damage.dents, r.damage.lost, r.damage.chips] : null) }; }   // testing only
 export function testReplay() { if (race && race.tape && race.tape.length >= 20) { startReplay(); return true; } return false; }   // testing only
+// testing only: the bumps, the kerbs, the puffs, the bent wheels, the opening and closing shots
+export function fxDebug(k = 0) {
+    const c = k ? rivals[k - 1] : player, s = c && c.susp;
+    return { bumps: shunting() ? 'shunt' : 'classic', shake: camShake, level: dmg.level, puffs: dmg.puffCount(), wob: c ? Array.from(c.wob) : null, rattle: s ? +s.rattle.toFixed(2) : 0, kerbOn: s ? s.kerbOn : 0,
+        shunt: race && race.shunt ? { ...race.shunt } : null, grid: race && race.grid ? +race.grid.t.toFixed(2) : null, cut: race && race.cut ? +race.cut.t.toFixed(2) : null, podium: !!(race && race.podium), phase: race && race.phase, cam: camMode, camY: +camera.position.y.toFixed(4), still: efx.still, resultShown: !document.getElementById('race-result').hidden };
+}
+export function testGridCam(t) { if (!race || !race.grid) return false; race.grid.hold = t; return true; }   // hold the grid flyover at a moment (null lets it run on)
+export function testBend(k = 0, i = 0, amount = 1) { const c = k ? rivals[k - 1] : player; if (!c) return null; c.wob[i] = amount; return Array.from(c.wob); }   // bend a wheel (0 front right, 1 front left, 2 rear right, 3 rear left)
+export function testState() { return [player, ...rivals].map(c => ({ x: +c.x.toFixed(3), z: +c.z.toFixed(3), v: +c.v.toFixed(3), lap: c.lap, d: c.isPlayer ? null : +c.d.toFixed(2), lat: +(c.isPlayer ? c.lastLat : c.lat).toFixed(2), finished: c.finished, best: c.best })); }
+export function testPlace(k, ahead, side = 0, v = null) { const c = rivals[k - 1], s = samples[player.idx]; if (!c) return false; c.d = Math.floor(c.d / trackLen) * trackLen + s.d + ahead; c.lat = player.lastLat + side; c.latV = 0; if (v != null) c.v = v; return true; }   // put rival k just ahead of (or beside) you

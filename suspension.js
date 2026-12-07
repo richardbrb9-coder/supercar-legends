@@ -4,6 +4,8 @@
 // It only changes how the cars look: the driving is exactly the same.
 // The player's car also gets the real parts you can see through the wheels and under the car: wishbones, coil springs
 // and dampers, which move with each wheel.
+// Kerbs: the moment a wheel climbs one, the body gets a short kick up and away from it (and race.js plays a soft thump and
+// shakes the camera a little). A wheel bent by a hard knock (see damage.js) wobbles as it turns, until the race ends.
 import * as THREE from './lib/three.module.min.js';
 import { carFrame } from './carmodel.js';
 
@@ -12,6 +14,9 @@ const PIVOT_Y = 0.45;                         // the body leans around a point a
 const PITCH = { w: 8.5, z: 0.5, k: 0.0042, max: 0.045 };   // per m/s² of speeding up / slowing down
 const ROLL = { w: 9.5, z: 0.45, k: 0.0034, max: 0.055 };      // per m/s² of cornering
 const HEAVE = { w: 13, z: 0.42 };
+const KERB = 0.025;                           // a kerb counts as a kerb from this height under a wheel (the road and the grass are lower)
+// a wheel bent by a hard knock: how far its rim leans off true (radians) at the worst, and how fast it can be seen to turn
+const WOBBLE = 0.11, WOBBLE_RATE = 15;
 
 // Split a race car into the body (on springs) and the wheels, and add the suspension parts if asked.
 export function fitSuspension(racer, parts = false) {
@@ -24,7 +29,8 @@ export function fitSuspension(racer, parts = false) {
     for (const c of [...g.children]) if (!wheels.includes(c) && !live.includes(c) && !axles.includes(c)) sprung.add(c);
     g.add(sprung);
     const R = racer.design.wheel;
-    const s = { sprung, pitch: 0, pitchV: 0, roll: 0, rollV: 0, heave: 0, heaveV: 0, lastV: 0, lastH: null, accel: 0, lat: 0,
+    racer.wob = new Float32Array(wheels.length);   // how bent each wheel is, 0 to 1 (damage.js bends them; see the wobble below)
+    const s = { kerbOn: 0, kerbHit: 0, kerbRest: 0, rattle: 0, wobA: 0, wobOn: false, toe: wheels.map(() => 0), sprung, pitch: 0, pitchV: 0, roll: 0, rollV: 0, heave: 0, heaveV: 0, lastV: 0, lastH: null, accel: 0, lat: 0,
         bumps: wheels.map(() => 0), heat: 0, corners: [], R, links: null, stiff: links ? 0.35 : racer.model.lean || 1 };   // (stiff: a Formula racer hardly leans or dips at all; a tall Off-roader leans and dips more)
     if (live.length) { s.links = links; for (const m of live) { m.matrixAutoUpdate = false; m.frustumCulled = false; } }
     else if (parts && !axles.length) { const fr = carFrame(racer.design); s.corners = wheels.map(w => buildCorner(g, w, racer.model.mats, R, racer.design, fr.pr)); }
@@ -122,7 +128,7 @@ export function updateSuspension(r, dt, road) {
     spring(s, ROLL, clamp(s.lat * ROLL.k * s.stiff, ROLL.max), dt, 'roll');
     // bumps under each wheel, from the road
     const w = r.model.wheels, c = Math.cos(r.heading), sn = Math.sin(r.heading);
-    let sum = 0, front = 0, rear = 0, left = 0, right = 0;
+    let sum = 0, front = 0, rear = 0, left = 0, right = 0, on = 0;
     for (let i = 0; i < w.length; i++) {
         const lx = w[i].position.x, lz = w[i].userData.side * Math.abs(w[i].position.z);
         const wx = r.x + lx * c + lz * sn, wz = r.z - lx * sn + lz * c;       // the wheel's place on the ground
@@ -132,7 +138,30 @@ export function updateSuspension(r, dt, road) {
         sum += s.bumps[i];
         if (w[i].userData.front) front += s.bumps[i]; else rear += s.bumps[i];
         if (w[i].userData.side > 0) right += s.bumps[i]; else left += s.bumps[i];
+        if (s.bumps[i] > KERB) on |= 1 << i;
     }
+    // KERBS. The moment a wheel climbs one the body gets a short kick up and away from it, which the springs then settle
+    // (one kick as it climbs on, not one for every ridge: no more than three a second). kerbHit tells race.js to play the
+    // thump. While any wheel is on a kerb at speed the car 'rattles' (0 to 1: race.js shakes the camera a little by it).
+    const speed = Math.abs(r.v), fresh = on & ~s.kerbOn; s.kerbOn = on; s.kerbRest = Math.max(0, s.kerbRest - dt);
+    if (fresh && road && speed > 8 && !s.kerbRest) {
+        s.kerbRest = 0.33;
+        const kk = Math.min(1, speed / 45), firm = Math.max(0.5, Math.min(1.2, s.stiff)); let side = 0;
+        for (let i = 0; i < w.length; i++) if (fresh & (1 << i)) side += w[i].userData.side;
+        s.heaveV += 0.14 * kk * firm; s.rollV -= Math.sign(side) * 0.3 * kk * firm; s.kerbHit = Math.max(s.kerbHit, kk);
+    }
+    const rt = on && road && speed > 8 ? Math.min(1, speed / 55) : 0;
+    s.rattle += (rt - s.rattle) * Math.min(1, dt * (rt > s.rattle ? 30 : 6)); if (!(s.rattle > 0.002)) s.rattle = 0;
+    // A BENT WHEEL (r.wob: 0 to 1 for each wheel). The rim leans off true and the lean goes round with the wheel, so it
+    // wobbles (shown turning no faster than the eye can follow). Only the way the wheel is turned changes, never its place
+    // on the road. The lean is set here; the wag from side to side (toe) is added by race.js when it steers the wheel.
+    const wob = r.wob; let bent = false;
+    if (wob) for (let i = 0; i < wob.length; i++) if (wob[i] > 0) { bent = true; break; }
+    if (bent) {
+        s.wobA += Math.min(speed / s.R, WOBBLE_RATE) * dt; if (!(s.wobA < 1e4)) s.wobA = 0;
+        for (let i = 0; i < w.length; i++) { const a = (wob[i] || 0) * WOBBLE; w[i].rotation.x = a * Math.cos(s.wobA + i * 1.9); s.toe[i] = a * Math.sin(s.wobA + i * 1.9); }
+        s.wobOn = true;
+    } else if (s.wobOn) { for (let i = 0; i < w.length; i++) { w[i].rotation.x = 0; s.toe[i] = 0; } s.wobOn = false; }
     // the body follows the bumps through the springs (softened), and tips over them
     spring(s, HEAVE, sum / w.length * 0.6, dt, 'heave');
     const L = r.design.L * 0.6, W = r.design.W * 0.85;

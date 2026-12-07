@@ -1,7 +1,7 @@
 // Supercar Legends: crash damage for the race cars. When cars bump each other (or you scrape a barrier) they pick up
 // scuffs and scratches, a few small dents, and now and then a small part is knocked off and tumbles onto the track.
 // IT ONLY CHANGES HOW A CAR LOOKS. Nothing here touches speed, grip, steering or any of the car's numbers.
-// It is kept mild on purpose: no wrecks, no fire, no smoke. The damage builds up a little with each bump, up to a limit.
+// It is kept mild on purpose: no wrecks and no fire. The damage builds up a little with each bump, up to a limit.
 //
 // How it works, for each race car:
 //  - scuffs and scratches are drawn on a small see-through picture of the body, shown as a thin skin over the paint
@@ -10,6 +10,11 @@
 //  - a loose part (door mirror, wing end plate, the end of the splitter: labelled 'loose' in carmodel.js and formula.js)
 //    is folded away to nothing on the car, and a copy of that very part (its own shape, size and colours) bounces along
 //    the road, lies there for a while and then shrinks away. The meshes for the falling pieces come from a small pool.
+//  - a hard knock also sends up a small puff of dust and tyre smoke from where it landed, and one harder still, landing
+//    within reach of a wheel, bends that wheel: it wobbles for the rest of the race (suspension.js shows the wobble).
+//    The puffs are soft squares that face the camera, all drawn as ONE thing from a small fixed pool (nothing is made
+//    while racing, and nothing at all is drawn while none is in the air). Low graphics has none, Medium fewer than High.
+//    The same pool makes the wisp of smoke off a front tyre that locks under very hard braking (see race.js).
 // Work is only done at the moment of a bump. The falling pieces are the only thing updated every frame, and only while
 // one is moving. Each bump is described by a small record, so a replay can show the same damage at the same moment.
 import * as THREE from './lib/three.module.min.js';
@@ -19,11 +24,24 @@ const MAX_SCUFFS = 14, MAX_DENTS = 6, MAX_PARTS = 2, MAX_CHIPS = 2;
 const DENT_LIMIT = 0.075;                     // no point of the body ever moves further than this (metres)
 const PIECES = 12, PIECE_STAYS = 8, PIECE_FADES = 1.2;   // falling pieces: how many at once, how long they lie on the road and how long they take to shrink away (seconds)
 const SPLITTER_CUT = 0.85;                    // a splitter only ever loses a corner: the outer end of each half
+const PUFFS = 40;                             // puffs of dust and smoke in the air at once (when the pool is full the oldest goes)
+const PUFF_FROM = 0.3, BEND_FROM = 0.6, WHEEL_REACH = 1.3;   // how hard a knock (0 to 1) for a puff, and for a bent wheel; how near the wheel (metres)
+const SMOKE = new THREE.Color(0.74, 0.75, 0.77), DUST = new THREE.Color(0.66, 0.58, 0.44);   // (a soft grey: white would glow)
 
 // a small repeatable random-number maker: the same seed always gives the same scratches (so replays match the race)
 function seeded(seed) {
     let a = seed >>> 0;
     return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+// The puffs' own dice. The race's own dice (Math.random) are never rolled for a puff or for a tyre locking.
+let diceNow = 0x9E3779B9;
+export const fxRandom = () => { diceNow = (diceNow + 0x6D2B79F5) >>> 0; let t = diceNow; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+function softDot() {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,0.7)'); g.addColorStop(0.35, 'rgba(255,255,255,0.42)'); g.addColorStop(0.7, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
 }
 
 // the smallest turn that gets an angle to the same flat position (a piece lying face up or face down looks the same)
@@ -44,7 +62,62 @@ export class Damage {
         }
         this.next = 0; this.moving = false;
         this.c = new THREE.Vector3(); this.uv = [0, 0];
+        // the pool of puffs (dust and smoke): flat squares turned to face the camera, drawn all together. Each has its own
+        // strength, 'fade', which the picture's see-through-ness is multiplied by (the two small additions to three.js's
+        // own plain material below).
+        this.level = 2;                       // 0 none (Low graphics), 1 fewer (Medium), 2 all (High)
+        this.tone = 1;                        // how bright the smoke is (darker at night)
+        const pg = new THREE.PlaneGeometry(1, 1);
+        this.fade = new Float32Array(PUFFS);
+        this.fadeAttr = new THREE.InstancedBufferAttribute(this.fade, 1); this.fadeAttr.setUsage(THREE.DynamicDrawUsage);
+        pg.setAttribute('fade', this.fadeAttr);
+        const pm = new THREE.MeshBasicMaterial({ map: softDot(), transparent: true, depthWrite: false, color: 0xffffff });
+        pm.onBeforeCompile = sh => {
+            sh.vertexShader = 'attribute float fade;\nvarying float vFade;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvFade = fade;');
+            sh.fragmentShader = 'varying float vFade;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.a *= vFade;');
+        };
+        this.smoke = new THREE.InstancedMesh(pg, pm, PUFFS);
+        this.smoke.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        this.smoke.frustumCulled = false; this.smoke.castShadow = false; this.smoke.visible = false; this.smoke.renderOrder = 1;
+        this.pp = new Float32Array(PUFFS * 3); this.pv = new Float32Array(PUFFS * 3); this.pLife = new Float32Array(PUFFS); this.pMax = new Float32Array(PUFFS);
+        this.pSize = new Float32Array(PUFFS * 2); this.pA = new Float32Array(PUFFS);       // (size: at the start, and how much it grows; A: how strong at its strongest)
+        this.puffNext = 0; this.puffsLive = 0;
+        this.m4 = new THREE.Matrix4().makeScale(0, 0, 0); this.pq = new THREE.Vector3(); this.ps = new THREE.Vector3();
+        for (let i = 0; i < PUFFS; i++) { this.smoke.setMatrixAt(i, this.m4); this.smoke.setColorAt(i, SMOKE); }
+        scene.add(this.smoke);
     }
+    // 0 none, 1 fewer, 2 all. Turning it down to none sweeps away what is in the air.
+    setLevel(n) { if (n !== this.level) { this.level = n; if (!n) this.clearPuffs(); } }
+    // One puff at a place, drifting with (vx, vz): size in metres, strength 0 to 1, how long it lasts, dusty or smoky.
+    // rnd: the dice to roll (a bump passes its own, so a replay shows the same puff).
+    puff(x, y, z, vx, vz, size = 0.6, strength = 0.45, life = 0.8, dusty = false, rnd = fxRandom) {
+        if (!this.level) return;
+        const i = this.puffNext = (this.puffNext + 1) % PUFFS, k = i * 3;
+        this.pp[k] = x; this.pp[k + 1] = y; this.pp[k + 2] = z;
+        this.pv[k] = vx + (rnd() - 0.5) * 0.8; this.pv[k + 1] = 0.5 + rnd() * 0.6; this.pv[k + 2] = vz + (rnd() - 0.5) * 0.8;
+        this.pLife[i] = 1e-4; this.pMax[i] = life * (0.8 + rnd() * 0.4);
+        this.pSize[i * 2] = size * (0.8 + rnd() * 0.4); this.pSize[i * 2 + 1] = size * (1.5 + rnd() * 1.1); this.pA[i] = strength;
+        this.smoke.setColorAt(i, dusty ? DUST : SMOKE); this.smoke.instanceColor.needsUpdate = true;
+        this.puffsLive = Math.max(this.puffsLive, 1); this.smoke.visible = true;
+    }
+    // turn the puffs to face the camera (called just before the picture is drawn; it does nothing while none is in the air)
+    face(camera) {
+        if (!this.puffsLive) return;
+        const P = this.pp, q = camera.quaternion;
+        for (let i = 0; i < PUFFS; i++) {
+            if (!(this.pLife[i] > 0)) { this.ps.set(0, 0, 0); this.pq.set(0, -1000, 0); }
+            else { const k = i * 3, t = this.pLife[i] / this.pMax[i], sz = this.pSize[i * 2] + this.pSize[i * 2 + 1] * t; this.pq.set(P[k], P[k + 1], P[k + 2]); this.ps.set(sz, sz, 1); }
+            this.m4.compose(this.pq, q, this.ps); this.smoke.setMatrixAt(i, this.m4);
+        }
+        this.smoke.instanceMatrix.needsUpdate = true;
+    }
+    clearPuffs() {
+        this.pLife.fill(0); this.fade.fill(0); this.fadeAttr.needsUpdate = true;
+        this.m4.makeScale(0, 0, 0); for (let i = 0; i < PUFFS; i++) this.smoke.setMatrixAt(i, this.m4);
+        this.smoke.instanceMatrix.needsUpdate = true; this.puffsLive = 0; this.smoke.visible = false;
+    }
+    // testing only: how many puffs are in the air
+    puffCount() { let n = 0; for (let i = 0; i < PUFFS; i++) if (this.pLife[i] > 0) n++; return n; }
 
     // Get a race car ready (call after its suspension is fitted). Nothing shows until its first bump.
     fit(racer) {
@@ -91,12 +164,14 @@ export class Damage {
         racer.damage = null;
     }
     // the objects whose drawing programs should be made ready before the race starts (so the first bump doesn't stutter)
-    warmUp(racer) { return [racer.damage && racer.damage.shell, this.pieces[0].m].filter(Boolean); }   // (a knocked-off part is drawn with the car's own materials, which are ready already)
+    warmUp(racer) { return [racer.damage && racer.damage.shell, this.pieces[0].m, this.smoke].filter(Boolean); }   // (a knocked-off part is drawn with the car's own materials, which are ready already)
 
     // A bump. (lx, lz) points from the middle of the car towards what it hit, in the car's own directions (x = forwards,
     // z = to its right). sev is how hard, 0 to 1. colour is the other car's paint (it leaves a streak), or null for a barrier.
-    // light = scuffs only. Returns a small record of what happened (for the replay), or null if this car has had its share.
-    hit(racer, lx, lz, sev, colour, light = false) {
+    // light = scuffs only. knock: how hard the knock really was, 0 to 1, for the puff of dust and the bent wheel (a fast
+    // scrape along a barrier is not a hard knock). Returns a small record of what happened (for the replay), or null if
+    // nothing did (this car has had its share).
+    hit(racer, lx, lz, sev, colour, light = false, knock = sev) {
         const d = racer.damage; if (!d) return null;
         const len = Math.hypot(lx, lz) || 1; lx /= len; lz /= len;
         const scuff = !!d.paint && d.scuffs < MAX_SCUFFS, dent = !light && sev >= 0.35 && d.dents < MAX_DENTS;
@@ -108,8 +183,18 @@ export class Damage {
             if (d.lost < MAX_PARTS) d.parts.forEach((p, i) => { const dist = Math.hypot(p.centre.x - this.c.x, p.centre.z - this.c.z); if (!p.lost && dist < best) { best = dist; part = i; } });
             if (part < 0 && d.chips < MAX_CHIPS) part = -2;
         }
-        if (!scuff && !dent && part === -1) return null;
-        const ev = { lx, lz, sev, colour, seed: (Math.random() * 4294967296) >>> 0, scuff, dent, part };
+        // a hard knock: a puff of dust and smoke, and harder still and near a wheel, that wheel is bent
+        const puff = this.level > 0 && knock >= PUFF_FROM;
+        let wheel = -1, bend = 0;
+        if (knock >= BEND_FROM && racer.wob) {
+            this.edgePoint(d, lx, lz, 0.96); bend = 0.55 + 0.45 * Math.min(1, (knock - BEND_FROM) / 0.3);
+            const ws = racer.model.wheels; let far = 0;
+            for (let i = 0; i < ws.length; i++) far = Math.max(far, Math.abs(ws[i].position.x));
+            let best = Math.max(WHEEL_REACH, far + 0.1);   // (a long car: a knock in the middle of its side still finds a wheel)
+            for (let i = 0; i < ws.length; i++) { const dist = Math.hypot(ws[i].position.x - this.c.x, ws[i].userData.side * Math.abs(ws[i].position.z) - this.c.z); if (dist < best && racer.wob[i] < bend) { best = dist; wheel = i; } }
+        }
+        if (!scuff && !dent && part === -1 && !puff && wheel < 0) return null;
+        const ev = { lx, lz, sev, colour, seed: (Math.random() * 4294967296) >>> 0, scuff, dent, part, puff, knock, wheel, bend };
         this.apply(racer, ev, true);
         return ev;
     }
@@ -122,6 +207,12 @@ export class Damage {
         this.edgePoint(d, ev.lx, ev.lz, 0.96);
         if (ends) this.c.z += (rnd() - 0.5) * (d.box.max.z - d.box.min.z) * 0.5; else this.c.x += (rnd() - 0.5) * Math.min(1.4, d.mPerU * 0.3);
         const px = this.c.x, pz = this.c.z;
+        if (ev.wheel >= 0 && racer.wob) racer.wob[ev.wheel] = Math.max(racer.wob[ev.wheel], ev.bend);
+        if (ev.puff && pieces && this.level) {   // (dusty off a barrier, smoky between two cars; fewer on Medium graphics)
+            const c = Math.cos(racer.heading), s = Math.sin(racer.heading), wx = racer.x + px * c + pz * s, wz = racer.z - px * s + pz * c, k = ev.knock;
+            const n = this.level > 1 ? 2 + Math.round(k * 2) : 1 + Math.round(k), roll = seeded(ev.seed ^ 0x5bd1e995);
+            for (let i = 0; i < n; i++) this.puff(wx + (roll() - 0.5) * 0.6, 0.35 + roll() * 0.3, wz + (roll() - 0.5) * 0.6, c * racer.v * 0.5, -s * racer.v * 0.5, 0.6 + k * 0.4, 0.24 + k * 0.2, 1.0, !ev.colour, roll);
+        }
         if (d.paint) this.nearest(d);
         if (ev.scuff && d.paint) { this.scuff(d, this.uv[0], this.uv[1], !ends, ev.sev, ev.colour, rnd); d.scuffs++; }
         if (ev.dent) { this.dent(d, this.c, -ev.lx, -ev.lz, 0.26 + 0.2 * ev.sev, 0.02 + 0.035 * ev.sev); d.dents++; }
@@ -148,6 +239,7 @@ export class Damage {
         }
         if (d.shell) { d.ctx.clearRect(0, 0, d.W, d.H); d.tex.needsUpdate = true; d.shell.visible = false; }
         for (const p of d.parts) p.lost = false;
+        if (racer.wob) racer.wob.fill(0);                      // (the wheels run true again)
         d.scuffs = d.dents = d.lost = d.chips = 0;
     }
 
@@ -281,8 +373,21 @@ export class Damage {
         p.life = 0; p.rest = false; p.hy = Math.max(0.01, Math.min(p.size.x, p.size.y, p.size.z) / 2) + 0.02;   // (how high its middle sits when it lies on the road)
         this.moving = true;
     }
-    // every frame (it does nothing at all unless a piece is on the road)
+    // every frame (it does nothing at all unless a piece is on the road or a puff is in the air)
     update(dt) {
+        if (this.puffsLive) {
+            let live = 0; const P = this.pp, V = this.pv, drag = Math.max(0, 1 - dt * 1.8);
+            for (let i = 0; i < PUFFS; i++) {
+                if (!(this.pLife[i] > 0)) continue;
+                const k = i * 3, t = (this.pLife[i] += dt) / this.pMax[i];
+                if (t >= 1) { this.pLife[i] = 0; this.fade[i] = 0; continue; }
+                live++;
+                P[k] += V[k] * dt; P[k + 1] += V[k + 1] * dt; P[k + 2] += V[k + 2] * dt; V[k] *= drag; V[k + 2] *= drag;
+                this.fade[i] = this.pA[i] * Math.min(1, t * 8) * (1 - t) * (1 - t);
+            }
+            this.fadeAttr.needsUpdate = true;
+            this.puffsLive = live; if (!live) this.smoke.visible = false; else this.smoke.material.color.setScalar(this.tone);
+        }
         if (!this.moving) return;
         let any = false;
         for (const p of this.pieces) {
@@ -312,5 +417,5 @@ export class Damage {
         this.moving = any;
     }
     // sweep the track (a new race, a replay starting again)
-    clearPieces() { for (const p of this.pieces) this.release(p); this.moving = false; }   // (this also lets go of the old cars' materials)
+    clearPieces() { for (const p of this.pieces) this.release(p); this.moving = false; this.clearPuffs(); }   // (this also lets go of the old cars' materials)
 }

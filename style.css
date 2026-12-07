@@ -503,6 +503,13 @@ body.racing .topbar { display: none; }
 .champ-table td { padding: 5px 6px; border-top: 1px solid rgba(255,255,255,.08); }
 .champ-table tr.me td { background: rgba(225,6,0,.18); font-weight: 700; }
 .champ-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; box-shadow: 0 0 0 1px rgba(255,255,255,.4); }
+/* the grid flyover before the lights: nothing to press but "skip" */
+.grid-cam .race-hud, .grid-cam .pad, .grid-cam .race-map, .grid-cam .race-slip { opacity: 0; transition: none; }
+.race-skip { position: absolute; left: 50%; bottom: max(22px, env(safe-area-inset-bottom)); transform: translateX(-50%); font-family: var(--display); font-weight: 700; font-size: .8rem; letter-spacing: .2em; text-transform: uppercase; color: #fff; background: rgba(17,19,23,.55); border-radius: 999px; padding: 7px 16px; pointer-events: none; display: none; }
+.grid-cam .race-skip { display: block; }
+.race-veil { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+/* the winner's trackside shot: the buttons fade out of the picture (they still work: you are still driving) */
+.win-cut .race-hud, .win-cut .pad, .win-cut .race-map, .win-cut .race-slip, .win-cut .race-top { opacity: 0; }
 /* the podium: the top three cars on their steps, with a sheet of lap times underneath */
 .podium-on .race-top, .podium-on .pad, .podium-on .race-slip, .podium-on .race-map, .podium-on .race-flash { display: none; }
 .pod-sheet, .pod-only { display: none; }

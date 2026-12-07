@@ -77,6 +77,18 @@ export class RaceSound {
         g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + 0.003); g.gain.setTargetAtTime(0, at + 0.004, decay);
         s.connect(f); f.connect(g); g.connect(this.out); s.start(at, Math.random() * 1.5, len + decay * 6); s.onended = () => { s.disconnect(); g.disconnect(); };
     }
+    // a wheel climbing a kerb: one soft, short thump (k: how fast the car met it, 0 to 1), made from noise and a low tone.
+    // Never more than about eight a second.
+    thump(k) {
+        const ctx = this.ctx, t = ctx.currentTime; if (t < (this.nextThump || 0)) return;
+        this.nextThump = t + 0.12; k = Math.max(0, Math.min(1, k));
+        this.burst(t, { type: 'lowpass', freq: 230, q: 0.9, len: 0.06, vol: 0.16 + 0.2 * k, decay: 0.025 });
+        this.burst(t, { freq: 520, q: 0.8, len: 0.04, vol: 0.04 + 0.06 * k, decay: 0.015 });   // (the part of it a small speaker can play)
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'triangle'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(80, t + 0.06);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05 + 0.07 * k, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+        o.connect(g); g.connect(this.out); o.start(t); o.stop(t + 0.12); o.onended = () => { o.disconnect(); g.disconnect(); };
+    }
     // pops and crackles from the exhaust as the engine lifts off at high revs
     crackle(amount) {
         const t = this.ctx.currentTime, n = Math.round(3 + amount * 7);
