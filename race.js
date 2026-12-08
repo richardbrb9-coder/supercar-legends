@@ -329,10 +329,10 @@ function drawMirror() {
 }
 // Live reflections (Medium and High graphics): the cars' paint, glass and chrome reflect the real surroundings.
 // Low graphics, or a device that can't, keeps the simple sky-and-ground reflections.
-let probe = null;
+let probe = null; const probes = {};   // (one probe kept per size and quality: three.js never frees the blurred copy it makes of a live reflection, so a probe thrown away would leave that behind on the graphics chip)
 function updateReflections() {
     const want = quality !== 'low' && !window.__noProbe && player;
-    if (want && probe === null) { try { const sharp = player.model.uplift ? 2 : 1; probe = new ReflectionProbe(renderer, (quality === 'high' ? 128 : 48) * sharp, quality === 'high' ? 1 : 3); } catch (e) { probe = false; } }
+    if (want && probe === null) { try { const sharp = player.model.uplift ? 2 : 1, key = quality + sharp; probe = probes[key] || (probes[key] = new ReflectionProbe(renderer, (quality === 'high' ? 128 : 48) * sharp, quality === 'high' ? 1 : 3)); probe.ready = false; } catch (e) { probe = false; } }
     const tex = want && probe ? probe.texture : null;
     for (const r of [player, ...rivals]) {
         if (!r) continue;
@@ -1951,7 +1951,7 @@ function applyWeatherToGround(kind) {
 }
 // apply a quality level: sharpness and shadows
 function applyQuality(q) {
-    if (probe && q !== quality) { probe.dispose(); probe = null; }   // (made again at the right size)
+    if (probe && q !== quality) probe = null;   // (the one for the new quality is picked next frame, made the first time it is needed)
     quality = q; SC.setDetail(q !== 'low');
     if (dmg) dmg.setLevel(q === 'low' ? 0 : q === 'medium' ? 1 : 2);   // (puffs of dust and smoke: none on Low, fewer on Medium)
     const Q = SC.QUALITY[q];
