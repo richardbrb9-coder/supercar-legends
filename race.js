@@ -1434,7 +1434,7 @@ function gridFrame(dt) {
 //  set to reduce motion. It is only a camera: you are still driving the car, and the driving is not changed in any way.
 //  (Brought over from the sister game, Formula for Victory.)
 // =====================================================================
-const CUT_AFTER = 1.3, CUT_BEFORE = 0.7, CUT_LONGEST = 3.2;   // seconds the shot stays after the line; about how long before the line it begins; the longest it can wait for you to reach the line
+const CUT_AFTER = 0.8, CUT_BEFORE = 0.7, CUT_LONGEST = 3.2;   // seconds the shot stays after the line; about how long before the line it begins; the longest it can wait for you to reach the line
 // Are you about to win? On the last lap, in the lead, and less than a second from the line: the shot begins.
 function winCut() {
     const r = player;

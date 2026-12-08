@@ -25,7 +25,7 @@ const DENT_LIMIT = 0.075;                     // no point of the body ever moves
 const PIECES = 12, PIECE_STAYS = 8, PIECE_FADES = 1.2;   // falling pieces: how many at once, how long they lie on the road and how long they take to shrink away (seconds)
 const SPLITTER_CUT = 0.85;                    // a splitter only ever loses a corner: the outer end of each half
 const PUFFS = 40;                             // puffs of dust and smoke in the air at once (when the pool is full the oldest goes)
-const PUFF_FROM = 0.3, BEND_FROM = 0.6, WHEEL_REACH = 1.3;   // how hard a knock (0 to 1) for a puff, and for a bent wheel; how near the wheel (metres)
+const PUFF_FROM = 0.3, BEND_FROM = 0.75, WHEEL_REACH = 1.3;   // how hard a knock (0 to 1) for a puff, and for a bent wheel; how near the wheel (metres)
 const SMOKE = new THREE.Color(0.74, 0.75, 0.77), DUST = new THREE.Color(0.66, 0.58, 0.44);   // (a soft grey: white would glow)
 
 // a small repeatable random-number maker: the same seed always gives the same scratches (so replays match the race)
@@ -186,7 +186,7 @@ export class Damage {
         // a hard knock: a puff of dust and smoke, and harder still and near a wheel, that wheel is bent
         const puff = this.level > 0 && knock >= PUFF_FROM;
         let wheel = -1, bend = 0;
-        if (knock >= BEND_FROM && racer.wob) {
+        if (knock >= BEND_FROM && racer.wob && !racer.wob.some(w => w > 0)) {   // (one bent wheel per car per race at most)
             this.edgePoint(d, lx, lz, 0.96); bend = 0.55 + 0.45 * Math.min(1, (knock - BEND_FROM) / 0.3);
             const ws = racer.model.wheels; let far = 0;
             for (let i = 0; i < ws.length; i++) far = Math.max(far, Math.abs(ws[i].position.x));
