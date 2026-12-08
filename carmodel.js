@@ -3,7 +3,7 @@
 import * as THREE from './lib/three.module.min.js';
 import { flakeTexture } from './reflections.js';
 import { curve, lerp } from './curves.js';
-import { upliftOn, paintShading, panelBump, glassShading, coverMaterial, weaveMaterial, meshMaterial, tyreMaterial, tyreGeometry, spokesGeometry, rimStepGeometry, caliperGeometry, lampGlow } from './uplift.js';
+import { autoGlows, paintShading, panelBump, glassShading, coverMaterial, weaveMaterial, meshMaterial, tyreMaterial, tyreGeometry, spokesGeometry, rimStepGeometry, caliperGeometry, lampGlow } from './uplift.js';
 import { isFormula, createFormulaCar, formulaStats, formulaTwoTone, formulaTeam, formulaMarks, formulaPanelLines } from './formula.js';
 import { isOffroad, createOffroadCar, offroadStats, offroadPanelLines, isOffroadTexture, OFFROAD_LIMITS, V_SIDE, V_TOP } from './offroad.js';
 
@@ -248,7 +248,9 @@ function profiles(p) {
     const valley = s => sstep(0.03, 0.1, s) * (1 - sstep(c0 - 0.07, c0 - 0.01, s));
     // (...and its wings always cover the tops of its tyres, however big the wheels)
     const topAt = !tf ? topAt0 : (s, u) => { const a = Math.abs(u), y = topAt0(s, u) - TAIL_END[2] * bull(s) - (s < c0 ? BONNET[1] * valley(s) * dome(a, BONNET[2], BONNET[3]) : 0), ar = s < rearEdge ? arch(s) : 0;
-        return ar ? Math.max(y, lerp(y, ar + 0.035, sstep(0.52, 0.66, a))) : y; };
+        if (!ar) return y;
+        const over = d => 0.5 * (d + Math.sqrt(d * d + 0.0004)), T = ar + 0.035;
+        return a > COVER[1] ? y + over(T - y) : y + over(T - topAt0(s, COVER[1]) + TAIL_END[2] * bull(s)) * sstep(COVER[0], COVER[1], a); };
     const bottomAt = (s, u) => { const b0 = base(s), a = arch(s), t = Math.min(1, Math.max(0, (Math.abs(u) - 0.5) / 0.16)); return b0 + Math.max(0, a - b0) * t * t * (3 - 2 * t); };
     // the real height of the body's skin at side position u (topAt is the top of the cross-section; the rounded edges fall away below it)
     // how the cross-section's sides curve over into its top (ex: smaller = squarer). A crisp nose (the Italian V8): towards the
@@ -389,7 +391,8 @@ const TAIL_END = [0.16, 0.1, 0.06], TAIL_SIDE = [0.78, 0.98], TAIL_SWEEP = 0.17;
 // the nose (0 = nose height, 1 = scuttle height), then its valleys: how deep (metres), how far out, how wide. SCALLOP: how deep
 // the hollow in its doors is (metres) and how soon it deepens. TUCK: how far the bottom of its sides tucks in (metres), and how
 // far up the side the tuck starts
-const DOOR_REACH = 1.9, BONNET = [0.32, 0.03, 0.6, 0.3], SCALLOP = [0.16, 0.8], TUCK = [0.07, 0.34];
+const COVER = [0.12, 0.66];   // (its wings swell gently to cover the tyres: from how far out the swelling starts, to where the tyre's inner edge is)
+const DOOR_REACH = 1.9, BONNET = [0.32, 0, 0.6, 0.3], SCALLOP = [0.16, 0.8], TUCK = [0.07, 0.34];
 const WING_WIDE = 2.4;   // (how broad its wings are across the car: smaller is broader; the other styles' is 3.2)
 const ARCH_LIP = [0.02, 0.008];   // (how thick the lip round each of its wheel arches is, and how far it stands out: metres)
 const ARCH_GAP_V8 = 0.03, WING_MAX = 0.86, archGap = q => q.tailFlow ? ARCH_GAP_V8 : 0.055;
@@ -662,6 +665,7 @@ function spinBlurMaterial(design) {
 function makeWheel(p, mats, front, lite = false, covered = false, o = {}) {   // (covered: a smooth cover hides the spokes, so they are left out)
     const g = new THREE.Group(), spin = new THREE.Group(); g.add(spin); g.userData.spin = spin;
     const R = p.wheel, tw = o.tw || (front ? 0.27 : 0.32), rimR = R * (o.rimK || 0.72);
+    g.userData.tw = tw;
     // tyre: a rounded profile spun around the axle
     const prof = [];
     const tp = lite ? 6 : 14, ts = lite ? 18 : 36;
@@ -669,7 +673,7 @@ function makeWheel(p, mats, front, lite = false, covered = false, o = {}) {   //
     const half = lite ? [[0, 0.86], [0.35, 1], [0.62, 1], [0.96, 0.88], [1, 0.45]] : [[0, 0.86], [0.12, 0.96], [0.35, 1], [0.62, 1], [0.85, 0.97], [0.96, 0.88], [1, 0.72], [1, 0.4]];
     if (o.square) for (const [h, k] of [...half.map(([h, k]) => [h, -k]), [1, 0], ...half.slice().reverse()]) prof.push(new THREE.Vector2(rimR + (R - rimR) * h, (tw / 2) * k));
     else for (let i = 0; i <= tp; i++) { const a = -Math.PI / 2 + Math.PI * i / tp; prof.push(new THREE.Vector2(rimR + (R - rimR) * (0.55 + 0.45 * Math.cos(a)), (tw / 2) * Math.sin(a))); }
-    const tyre = new THREE.Mesh(o.up ? tyreGeometry(R, rimR, tw) : new THREE.LatheGeometry(prof, ts), mats.tyre);   // (o.up: the graphics uplift experiment, see uplift.js)
+    const tyre = new THREE.Mesh(o.up ? tyreGeometry(R, rimR, tw) : new THREE.LatheGeometry(prof, ts), mats.tyre);   // (o.up: the full graphics uplift, see uplift.js)
     tyre.rotation.x = Math.PI / 2; spin.add(tyre);
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(rimR, rimR, tw * 0.9, ts, 1, true), mats.rim);
     barrel.rotation.x = Math.PI / 2; spin.add(barrel);
@@ -1316,7 +1320,7 @@ function buildMaterials(design, lite = false) {
         tail: new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1a10, emissiveIntensity: 1.4 })
     };
 }
-// The graphics uplift experiment (see uplift.js): the Italian V8's materials, dressed up. The paint gets shading under the
+// The full graphics uplift (see uplift.js): the Italian V8's materials, dressed up. The paint gets shading under the
 // car and in the wheel arches, and panel lines pressed into it; the tyres get lettering and tread; the carbon parts a weave.
 function upliftMaterials(mats, d, pr) {
     const W = 1024, H = 512, X = s => d.L / 2 - s * d.L, shade = { axles: [X(pr.frontAxle), X(pr.rearAxle)], wheelY: d.wheel, archR: d.wheel + archGap(pr.q), ride: d.ride };
@@ -1895,7 +1899,7 @@ function electricDetail(car, p, pr, mats, X, lite) {
 const lampV8 = t => [0.014 + 0.095 * Math.pow(t, 1.3), lerp(0.6, 0.91, t)], LAMP_V8 = { lens: 0.08 };   // (lens: how wide the dark glass is, in metres)
 // the two vents in the bonnet (where the air that comes in through the nose flows out again): from s0 back to s1, and how far
 // out from the middle each one reaches, at the front (u0) and the back (u1)
-const VENTS_V8 = { s0: 0.085, s1: 0.135, u0: [0.08, 0.34], u1: [0.1, 0.4] };
+const VENTS_V8 = { s0: 0.092, s1: 0.134, u0: 0.19, u1: 0.25 };
 // Where the Italian V8's doors start and end, along the body (sA, sB, and sP: the foot of the windscreen pillar) and along the
 // cabin's picture (uP, uB; uR: where the roof ends at the rear window)
 function doorsV8(pr) {
@@ -1998,14 +2002,15 @@ function panelLinesV8(x, d, W, H, Y, pxU, pxV) {
     const l0 = 0.058, l1 = Math.max(l0 + 0.04, pr.c0 - 0.02), lh = s => lerp(0.36, 0.7, Math.min(1, (s - l0) / (l1 - l0) * 1.7)), lid = [[l0, 0.5]];
     for (let i = 0; i <= 10; i++) { const s = lerp(l0, l1, i / 10); lid.push([s, R(s).atU(lh(s))]); }
     lid.push([l1, 0.5]); line(lid, 0.007);
-    // the two vents in the bonnet, side by side (louvres lie across them: see v8Detail): dark and deep at the front, their
-    // floors rising into the light at the back, with a fine bright edge along the back
+    // the one vent in the middle of the bonnet (louvres lie across it: see v8Detail): dark and deep at the front, its floor
+    // rising into the light at the back, with a fine bright edge along the back. (Drawn as two halves that meet in the middle.)
     each(P => { const B = VENTS_V8, N = 6, pts = [], at = (s, u) => [s * W, P(R(s).atUx(u))];
-        for (let i = 0; i <= N; i++) pts.push(at(B.s0, lerp(B.u0[0], B.u0[1], i / N)));
-        for (let i = N; i >= 0; i--) pts.push(at(B.s1, lerp(B.u1[0], B.u1[1], i / N)));
+        for (let i = 0; i <= N; i++) pts.push(at(B.s0, B.u0 * i / N));
+        for (let i = N; i >= 0; i--) pts.push(at(B.s1, B.u1 * i / N));
         const g = x.createLinearGradient(B.s0 * W, 0, B.s1 * W, 0); g.addColorStop(0, '#000'); g.addColorStop(0.55, '#0b0c0f'); g.addColorStop(1, '#2a2e35');
-        x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = g; x.fill(); x.lineJoin = 'round'; x.strokeStyle = '#050506'; x.lineWidth = 0.008 * pxU; x.stroke();
-        x.strokeStyle = 'rgba(255,255,255,0.35)'; x.lineWidth = 0.005 * pxU; x.beginPath(); for (let i = 0; i <= N; i++) { const q = at(B.s1 + 0.002, lerp(B.u1[0], B.u1[1], i / N)); i ? x.lineTo(...q) : x.moveTo(...q); } x.stroke(); });
+        x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.closePath(); x.fillStyle = g; x.fill(); x.lineJoin = 'round'; x.strokeStyle = '#050506'; x.lineWidth = 0.008 * pxU;
+        x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(...q) : x.moveTo(...q)); x.stroke();
+        x.strokeStyle = 'rgba(255,255,255,0.35)'; x.lineWidth = 0.005 * pxU; x.beginPath(); for (let i = 0; i <= N; i++) { const q = at(B.s1 + 0.002, B.u1 * i / N); i ? x.lineTo(...q) : x.moveTo(...q); } x.stroke(); });
     // the engine lid: its edge runs back from the top of each door, over the rear wing and across the tail, with cooling slots behind the glass
     const sE = 0.94, cs = [];
     for (let i = 0; i <= 10; i++) { const s = lerp(Math.min(dB, sE - 0.1), sE, i / 10); cs.push([s, R(s).atU(lerp(pr.q.cabinWB + 0.03, 0.86, Math.min(1, i / 3)))]); }
@@ -2230,8 +2235,8 @@ function v8Detail(car, p, pr, mats, X, lite) {
         for (const f of [-0.62, -0.37, -0.12, 0.12, 0.37, 0.62]) { const sh = new THREE.Shape(); sh.moveTo(xT + 0.008, yT + 0.075); sh.lineTo(xF, yF + 0.01); sh.lineTo(xF, yF - 0.004); sh.lineTo(xT + 0.008, yT - 0.022);
             const g = new THREE.ExtrudeGeometry(sh, { depth: 0.012, bevelEnabled: false, curveSegments: 1 }); g.translate(0, 0, f * w1 - 0.006); add(new THREE.Mesh(g, mats.upCover ? mats.carbon : mats.intake)); } }
     noseBadge(car, pr, mats, X, 0.035);
-    { const B = VENTS_V8; for (let i = 0; i < 4; i++) { const f = (i + 0.6) / 4.2, s = lerp(B.s0, B.s1, f), ua = lerp(B.u0[0], B.u1[0], f) + 0.012, ub = lerp(B.u0[1], B.u1[1], f) - 0.012;   // louvres across the bonnet vents
-        for (const side of [1, -1]) add(louvreSlat(pr, X, s, 0.0045, side * (side > 0 ? ua : ub), side * (side > 0 ? ub : ua), 0.012, mats.carbon, 4)); } }
+    { const B = VENTS_V8; for (let i = 0; i < 4; i++) { const f = (i + 0.6) / 4.2, s = lerp(B.s0, B.s1, f), ub = lerp(B.u0, B.u1, f) - 0.012;   // louvres across the bonnet vent (each one straight from end to end)
+        add(louvreSlat(pr, X, s, 0.0045, -ub, ub, 0.012, mats.carbon, 1)); } }
     parkedWiper(car, pr, mats, X, col);
     // a body-coloured blade across the mouth of each side intake
     if (q.scallop) for (const side of [1, -1]) { const [, sc1] = pr.scallop, h = pr.shoulder(sc1) - p.ride, y = p.ride + h * 0.5, a = V(X(sc1 - 0.035), y - 0.01, side * (sideZ(pr, sc1 - 0.035, y) + 0.004)), b = V(X(sc1 + 0.02), y + 0.01, side * (sideZ(pr, sc1 + 0.03, y) - 0.012));
@@ -2458,11 +2463,11 @@ export function wheelRadius(design) { return isV8it(design) ? design.wheel * V8_
 // lite: a lighter build with fewer points on the curves (the same shape and paint), for the rival cars in a race
 // draft: use the normal-size paint picture instead of the sharp one (the builder does this while a slider is being dragged)
 export function createCar(design, { merge = false, lite = false, draft = false } = {}) {
-    if (isFormula(design)) return createFormulaCar(design, { merge, lite, draft }, { makeWheel, buildMaterials, mergeByMaterial, interiorKit, helmetedDriver, bar, rod, disposer });   // (an open-wheel racer is put together its own way)
-    if (isOffroad(design)) return createOffroadCar(design, { merge, lite, draft }, { makeWheel, buildMaterials, mergeByMaterial, interiorKit, helmetedDriver, bucketSeat, bar, rod, disposer });   // (and so is the square Off-roader)
+    if (isFormula(design)) return dress(createFormulaCar(design, { merge, lite, draft }, { makeWheel, buildMaterials, mergeByMaterial, interiorKit, helmetedDriver, bar, rod, disposer }), design);   // (an open-wheel racer is put together its own way)
+    if (isOffroad(design)) return dress(createOffroadCar(design, { merge, lite, draft }, { makeWheel, buildMaterials, mergeByMaterial, interiorKit, helmetedDriver, bucketSeat, bar, rod, disposer }), design);   // (and so is the square Off-roader)
     const mats = buildMaterials(design, lite || draft), wheels = [];
     const p = lookOf(design), pr = profiles(p);
-    const up = !lite && isV8it(pr.q) && upliftOn();   // (the graphics uplift experiment: the Italian V8 only, and only when asked for)
+    const up = !lite && isV8it(pr.q);   // (the full graphics uplift, see uplift.js: the Italian V8, seen close up)
     if (up) upliftMaterials(mats, p, pr);
     const car = new THREE.Group();
     const body = new THREE.Mesh(bodyGeometry(p, pr, lite), mats.paint); car.add(body);
@@ -2852,9 +2857,15 @@ export function createCar(design, { merge = false, lite = false, draft = false }
     if (v8) v8Detail(car, p, pr, mats, X, lite);
     if (merge) { wheels.forEach(w => { const sp = w.userData.spin; sp.userData.wheelRoot = true; mergeByMaterial(sp); w.userData.wheelRoot = true; mergeByMaterial(w); }); mergeByMaterial(car); }
     // (the shared tyre and disc pictures, and shared suspension parts, are kept for the next car)
-    // (the 60s GT asks the garage for a soft shadow where it sits on the floor: its size, and where each tyre touches)
-    const ground = (gt || up) && !lite ? { L: p.L, W: p.W, tyres: wheels.map(w => [w.position.x, w.position.z, w.position.x > 0 ? 0.27 : 0.32]) } : null;
-    return { group: car, mats, wheels, dispose: disposer(car, mats), draft: draft && fine, ground, uplift: up };
+    return dress({ group: car, mats, wheels, dispose: disposer(car, mats), draft: draft && fine, uplift: up }, design);
+}
+// Every car, whatever its style: a soft glow round its lamps (see uplift.js), and what the garage and the race need to draw a
+// soft shadow of the car's own shape where it sits on the ground: its size, and where each tyre touches and how wide it is
+function dress(model, design) {
+    autoGlows(model.group, model.mats);
+    const at = new THREE.Vector3();
+    model.ground = { L: design.L, W: design.W, tyres: model.wheels.map(w => { model.group.worldToLocal(w.getWorldPosition(at)); return [at.x, at.z, w.userData.tw || 0.3]; }) };
+    return model;
 }
 // how to throw a car away when it is finished with, giving its memory back
 function disposer(car, mats) {

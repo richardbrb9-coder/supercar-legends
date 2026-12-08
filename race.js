@@ -205,8 +205,8 @@ function blobShadow() {
 function dropBlob(m) { m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); }
 function makeRacer(design, factor, isPlayer) {
     const model = createCar(design, { merge: true, lite: !isPlayer }), stats = carStats(design);   // rivals use the lighter build
-    // (the graphics uplift experiment: an uplifted car gets a shadow of its own shape, and its lamps glow more at night)
-    const holder = new THREE.Group(), blob = model.uplift && model.ground ? contactShadow(model.ground) : blobShadow(); holder.add(model.group, blob);
+    // (every car gets a shadow of its own shape, and its lamps glow more at night: see uplift.js)
+    const holder = new THREE.Group(), blob = model.ground ? contactShadow(model.ground) : blobShadow(); holder.add(model.group, blob);
     for (const k of ['upGlowHead', 'upGlowTail']) if (model.mats[k]) model.mats[k].userData.night = timeOfDay === 'night';
     model.group.traverse(o => { if (o.isMesh) o.castShadow = o.material !== model.mats.spinBlur && !['upGlowHead', 'upGlowTail', 'upCover'].some(k => model.mats[k] === o.material); });
     // a soft contact shadow right under the car (with the sun's shadows on, a lighter one, so the car sits on the road)
@@ -432,7 +432,7 @@ function setupRace() {
         if (g && g.frames && g.frames.length) {
             ghost = makeRacer(g.design || loadDesign(), 1, false);
             ghost.frames = g.frames; ghost.time = g.time;
-            ghost.model.group.traverse(o => { if (o.material === ghost.model.mats.spinBlur) { o.visible = false; return; } if (o.material) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; } });
+            ghost.model.group.traverse(o => { if (['spinBlur', 'upGlowHead', 'upGlowTail'].some(k => o.material === ghost.model.mats[k])) { o.visible = false; return; } if (o.material) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; } });
             ghost.holder.visible = false; scene.add(ghost.holder);
         }
     }
@@ -858,7 +858,7 @@ function setupGhostFromStore() {
     const g = store('ghost_' + TRACK.id, null); if (!g) return;
     if (!ghost) {
         ghost = makeRacer(g.design || loadDesign(), 1, false);
-        ghost.model.group.traverse(o => { if (o.material === ghost.model.mats.spinBlur) { o.visible = false; return; } if (o.material) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; } });
+        ghost.model.group.traverse(o => { if (['spinBlur', 'upGlowHead', 'upGlowTail'].some(k => o.material === ghost.model.mats[k])) { o.visible = false; return; } if (o.material) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.35; o.material.depthWrite = false; } });
         scene.add(ghost.holder);
     }
     ghost.frames = g.frames; ghost.time = g.time; ghost.lapT0 = race.raceTime;

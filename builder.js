@@ -1,7 +1,6 @@
 // Supercar Legends: the 3D garage builder. Loaded only when the Build screen first opens.
 import * as THREE from './lib/three.module.min.js';
 import { OrbitControls } from './lib/addons/OrbitControls.js';
-import { RoomEnvironment } from './lib/addons/RoomEnvironment.js';
 import { PRESETS, PAINTS, FINISHES, RIMS, RIM_COLOURS, WINGS, ENGINES, DEFAULT, LIVERIES, TEAM_LIVERIES, UNLOCKS, loadDesign, saveDesign as saveDesignTo, createCar, carStats,
     medalPoints, lockFor, loadSavedCars, storeSavedCars, encodeDesign, decodeDesign, applyPreset, tidyDesign, clearPaintPool } from './carmodel.js';
 import { isFormula } from './formula.js';
@@ -23,17 +22,15 @@ function buildCar(draft = false) {
     car = createCar(design, { draft: draft === true, ...(window.__buildOpts || {}) }); mats = car.mats;   // (__buildOpts: testing only, to look at the race builds of a car)
     clearTimeout(sharpTimer); if (car.draft) sharpTimer = setTimeout(() => buildCar(false), 450);
     setContactShadow(car.ground);
-    // (the graphics uplift experiment: an uplifted car reflects a photo studio with strip lights; every other car, the usual room)
-    if (roomEnv) { const env = car.uplift ? (upEnv || (upEnv = studioEnvironment(renderer))) : roomEnv; if (stage && stage.mode) stage.baseEnv = env; else scene.environment = env; }
     setLights(lightsMode);
     scene.add(car.group);
     measureCar(); fitCamera();
 }
-// A soft shadow on the floor under a car that asks for one (the 60s GT), so it sits on the ground instead of floating:
+// A soft shadow on the floor under the car, so it sits on the ground instead of floating:
 // a wide pale one round the whole car, a darker one under the body and a small dark patch where each tyre touches.
 // It is a small picture drawn once each time the car changes, so it costs nothing to turn. Studio, Day and Night only:
 // Showroom draws its own shadow and Spotlight has a mirror floor. g: { L, W, tyres: [[x, z, width], ...] }, or nothing for no shadow
-let contactKey = '', roomEnv = null, upEnv = null;
+let contactKey = '';
 function setContactShadow(g) {
     const key = g ? JSON.stringify(g) : '';
     if (key === contactKey) return;
@@ -100,7 +97,7 @@ function setLights(mode) {
     accent.intensity = mode === 'night' ? 6 : 0;
     scene.environmentIntensity = { studio: 1, day: 1.2, night: 0.35, spotlight: 0.8, showroom: 1 }[mode];
     const dark = mode === 'night' || mode === 'spotlight';
-    if (mats) { mats.head.emissiveIntensity = dark ? 3 : 1.2; mats.tail.emissiveIntensity = dark ? 3 : 1.4; }
+    if (mats) { mats.head.emissiveIntensity = dark ? 3 : 1.2; mats.tail.emissiveIntensity = dark ? 3 : 1.4; for (const k of ['upGlowHead', 'upGlowTail']) if (mats[k]) mats[k].userData.night = mode === 'night'; }
     if (contact) contact.visible = mode !== 'spotlight' && mode !== 'showroom';
     if (!stage) stage = new GarageStage(renderer, scene, { hemi, sun, spare });
     stage.set(mode, car, [ground, floor]);
@@ -116,8 +113,7 @@ function init(container) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.innerHTML = ''; container.appendChild(canvas);
     scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = roomEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = studioEnvironment(renderer);   // (the cars reflect a photo studio with long strip lights overhead: see uplift.js)
     camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
     camera.position.set(5.0, 1.9, 5.3);
     controls = new OrbitControls(camera, canvas);

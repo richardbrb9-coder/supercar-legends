@@ -1,11 +1,12 @@
-// Supercar Legends: the graphics uplift EXPERIMENT. It dresses up one car, the Italian V8, on top of the car the builder
-// already makes in code (so the sliders, paints and finishes all still work), and it is OFF unless asked for:
-// add ?uplift=1 to the address, or set window.__uplift = true before the car is built. With it off, nothing here runs.
+// Supercar Legends: the graphics uplift. It dresses up the cars the builder already makes in code (so the sliders, paints
+// and finishes all still work).
+//  - EVERY car gets the cheap parts: a photo studio with strip lights to reflect in the garage, a shadow of its own shape
+//    on the ground (garage and races), and a soft glow round its lamps that grows at night and under braking.
+//  - The Italian V8, seen close up (the garage, and your own car in a race), gets the rest as well: shaded paint with
+//    pressed-in panel lines, tinted glass, carbon weave, mesh grilles, rounder tyres and finer wheels, clear lamp covers.
 // Everything is drawn in code (small canvas pictures and a few lines of shader), so there is nothing extra to download
 // but this file.
 import * as THREE from './lib/three.module.min.js';
-
-export const upliftOn = () => { try { return !!window.__uplift || /[?&]uplift=1(&|$)/.test(location.search); } catch (e) { return false; } };
 
 // ---------------------------------------------------------------------------------------------------------------------
 //  PAINT: shading where less light gets in (under the car, inside the wheel arches, low on the sills), and panel lines
@@ -254,6 +255,37 @@ export function lampGlow(spots, colour, lamp, base, strength = 1) {
     // (it reads the lamp's own brightness each time it is drawn, so braking and night-time need no extra code anywhere else)
     m.onBeforeRender = () => { const k = lamp.emissiveIntensity / base, night = mat.userData.night ? 0.5 : 0; mat.opacity = Math.min(1, Math.max(0, (k - 1) * 1.1 + 0.16 + night)) * strength; };
     return m;
+}
+// Any car: find its lamps (every part made of the head lamp or tail lamp material) and give each one a glow. The lamps are
+// found by where their points are, so this works for every body style, every slider setting and the lighter race builds,
+// with nothing to keep in step by hand. Head lamps count only at the front of the car and tail lamps only at the back
+// (some tails have a white strip in them). A car that already has its own glows (the Italian V8 close up) is left alone.
+export function autoGlows(car, mats) {
+    if (mats.upGlowHead || mats.upGlowTail) return;
+    car.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(car.matrixWorld).invert(), m4 = new THREE.Matrix4(), v = new THREE.Vector3(), CELL = 0.2;
+    for (const [lamp, dir, colour, strength, name] of [[mats.head, 1, 0xcfe0ff, 0.55, 'upGlowHead'], [mats.tail, -1, 0xff2a14, 1, 'upGlowTail']]) {
+        if (!lamp) continue;
+        // each lamp part, cut into pieces no bigger than a cell: [x (its front, or its back), lowest y, highest y, lowest z, highest z]
+        let pieces = [];
+        car.traverse(o => { if (!o.isMesh || o.material !== lamp) return;
+            m4.multiplyMatrices(inv, o.matrixWorld); const pa = o.geometry.attributes.position, cells = new Map();
+            for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(m4); if (v.x * dir < 0.3) continue;
+                const k = Math.round(v.z / CELL) * 1000 + Math.round(v.y / CELL), b = cells.get(k);
+                if (!b) cells.set(k, [v.x, v.y, v.y, v.z, v.z]);
+                else { b[0] = dir > 0 ? Math.max(b[0], v.x) : Math.min(b[0], v.x); b[1] = Math.min(b[1], v.y); b[2] = Math.max(b[2], v.y); b[3] = Math.min(b[3], v.z); b[4] = Math.max(b[4], v.z); } }
+            pieces.push(...cells.values()); });
+        // pieces of the same lamp (close together) become one
+        const out = [];
+        for (const b of pieces) { const cy = (b[1] + b[2]) / 2, cz = (b[3] + b[4]) / 2;
+            const near = out.find(c => Math.hypot((c[1] + c[2]) / 2 - cy, (c[3] + c[4]) / 2 - cz) < 0.15 && Math.max(c[2], b[2]) - Math.min(c[1], b[1]) < 0.34 && Math.max(c[4], b[4]) - Math.min(c[3], b[3]) < 0.34);
+            if (!near) { out.push(b.slice()); continue; }
+            near[0] = dir > 0 ? Math.max(near[0], b[0]) : Math.min(near[0], b[0]); near[1] = Math.min(near[1], b[1]); near[2] = Math.max(near[2], b[2]); near[3] = Math.min(near[3], b[3]); near[4] = Math.max(near[4], b[4]); }
+        if (!out.length) continue;
+        out.sort((a, b) => (b[2] - b[1]) * (b[4] - b[3]) - (a[2] - a[1]) * (a[4] - a[3]));
+        const spots = out.slice(0, 18).map(b => [b[0] + dir * 0.014, (b[1] + b[2]) / 2, (b[3] + b[4]) / 2, Math.min(0.44, Math.max(0.2, Math.max(b[2] - b[1], Math.min(b[4] - b[3], 0.1)) * 2 + 0.16)), dir]);
+        const glow = lampGlow(spots, colour, lamp, lamp.emissiveIntensity, strength); mats[name] = glow.material; car.add(glow);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

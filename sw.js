@@ -1,4 +1,4 @@
-const CACHE_NAME = 'supercar-legends-v48'; // Bump this on every change so tablets pick up the new version
+const CACHE_NAME = 'supercar-legends-v49'; // Bump this on every change so tablets pick up the new version
 const CACHE_PREFIX = CACHE_NAME.replace(/\d+$/, ''); // Only delete this app's own old caches: every app on richardbrb9-coder.github.io shares the same cache storage
 
 // The car list and picture credits, so every photo can be saved for offline use.
@@ -81,8 +81,7 @@ const LIB_FILES = [
 
     './lib/three.module.min.js',
     './lib/three.core.min.js',
-    './lib/addons/OrbitControls.js',
-    './lib/addons/RoomEnvironment.js'
+    './lib/addons/OrbitControls.js'
 ];
 const CAR_PICTURES = Object.keys(IMAGE_CREDITS).map((id) => `./car-images/${id}.webp`)
     .concat(Object.keys(PEOPLE_CREDITS).map((id) => `./people-images/${id}.webp`))
