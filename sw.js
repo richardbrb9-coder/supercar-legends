@@ -23,6 +23,7 @@ const CORE_FILES = [
     './builder.js',
     './garagelights.js',
     './carmodel.js',
+    './uplift.js',
     './formula.js',
     './offroad.js',
     './curves.js',

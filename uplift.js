@@ -30,7 +30,7 @@ uniform sampler2D upBump;
 vec2 upSlope() {
     vec2 dx = dFdx( vMapUv ), dy = dFdy( vMapUv ); float h = texture2D( upBump, vMapUv ).r;
     float k = 1.0 - smoothstep( 0.0025, 0.008, max( length( dx ), length( dy ) ) );
-    return 0.005 * k * vec2( texture2D( upBump, vMapUv + dx ).r - h, texture2D( upBump, vMapUv + dy ).r - h );
+    return 0.0018 * k * vec2( texture2D( upBump, vMapUv + dx ).r - h, texture2D( upBump, vMapUv + dy ).r - h );
 }
 vec3 upBend( vec3 pos, vec3 nrm, vec2 dH, float face ) {
     vec3 sx = normalize( dFdx( pos ) ), sy = normalize( dFdy( pos ) ), r1 = cross( sy, nrm ), r2 = cross( nrm, sx );
@@ -51,11 +51,11 @@ vec3 upBend( vec3 pos, vec3 nrm, vec2 dH, float face ) {
     clearcoatNormal = upBend( - vViewPosition, clearcoatNormal, upDH, faceDirection );
 #endif`)
             .replace('#include <opaque_fragment>', `{
-    float upDown = smoothstep( 0.2, 0.85, vUpN.y * UP_FLIP );
+    float upDown = smoothstep( 0.5, 0.95, vUpN.y * UP_FLIP );
     float upD = min( length( vec2( vUpP.x - upAxle.x, vUpP.y - upWheel.x ) ), length( vec2( vUpP.x - upAxle.y, vUpP.y - upWheel.x ) ) ) - upWheel.y;
     float upLip = ( 1.0 - smoothstep( 0.0, 0.06, upD ) ) * 0.22;
-    float upLow = ( 1.0 - smoothstep( upWheel.z - 0.01, upWheel.z + 0.13, vUpP.y ) ) * 0.4;
-    outgoingLight *= 1.0 - max( upDown * 0.88, max( upLip, upLow ) );
+    float upLow = ( 1.0 - smoothstep( upWheel.z - 0.01, upWheel.z + 0.11, vUpP.y ) ) * 0.3;
+    outgoingLight *= 1.0 - max( upDown * 0.82, max( upLip, upLow ) );
 }
 #include <opaque_fragment>`);
         // (the body's own points face inwards, so 'down' is the other way round)
@@ -73,7 +73,7 @@ export function panelBump(draw) {
     x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
     draw(x, W, H);
     // (soften: where the browser can blur a canvas, the picture is drawn over itself slightly blurred)
-    try { if ('filter' in x) { const b = document.createElement('canvas'); b.width = W; b.height = H; const bx = b.getContext('2d'); bx.filter = 'blur(0.8px)'; bx.drawImage(c, 0, 0); x.globalAlpha = 0.6; x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(b, 0, 0); x.globalAlpha = 1; } } catch (e) { /* left sharp */ }
+    try { if ('filter' in x) { const b = document.createElement('canvas'); b.width = W; b.height = H; const bx = b.getContext('2d'); bx.filter = 'blur(1.6px)'; bx.drawImage(c, 0, 0); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(b, 0, 0); } } catch (e) { /* left sharp */ }
     const t = new THREE.CanvasTexture(c); t.anisotropy = 4; t.userData.own = true;
     return t;
 }
@@ -95,7 +95,7 @@ export function glassShading(mat) {
 }
 // a clear, shiny cover (over the lamps): it adds only its reflections to the picture, so the lamp under it is not dimmed
 export function coverMaterial() {
-    return new THREE.MeshPhysicalMaterial({ color: 0x000000, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, envMapIntensity: 1.2 });
+    return new THREE.MeshPhysicalMaterial({ color: 0x000000, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, envMapIntensity: 0.45 });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
