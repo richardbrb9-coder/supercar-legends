@@ -172,7 +172,7 @@ function tyreMaps() {
             for (let k = 0; k < 2; k++) {
                 const cx = (flip ? -1 : 1) * (W / 2.6) * (k + 0.5) / 2;
                 c.font = '900 22px Orbitron, "Arial Black", Arial, sans-serif'; c.fillText('SUPERCAR LEGENDS', cx - 62 * (flip ? -1 : 1), 1);
-                c.font = '700 14px "Exo 2", Arial, sans-serif'; c.fillText('SL-R  CORSA  305/30 ZR20', cx + 118 * (flip ? -1 : 1), 2);
+                c.font = '700 14px "Exo 2", Arial, sans-serif'; c.fillText('SL-R  TRACK  305/30 ZR20', cx + 118 * (flip ? -1 : 1), 2);
             }
             c.restore();
         }
