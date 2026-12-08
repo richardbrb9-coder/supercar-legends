@@ -70,13 +70,14 @@ export const PRESETS = {
     // Inspired by the Italian mid-engined V8 berlinettas of the 2020s (no one maker's car): low and wide with a short nose,
     // the cabin well forward, muscular wings over the wheels and a pinched waist, a deep scallop along each door running into a
     // big air intake ahead of the rear wheel, sail panels ('flying buttresses') either side of a glass engine cover, and a short,
-    // high, square tail with twin round lamps, a lip spoiler, high centre exhausts and a deep diffuser
-    // (proportions from the typical sizes of the class: 4.6 m long, 1.98 m wide, 1.2 m high, 2.65 m between the axles)
+    // tail with twin round lamps, a lip spoiler, high centre exhausts and a deep diffuser. Seen from the side: big wheels pushed
+    // out towards the corners, a short tail, and the rear wing flowing down into the tail in one line (tailFlow)
+    // (its wheelbase, wheel size, tail and the other fixed parts of its shape are always the ones here: see lookOf)
     v8it:     { label: 'Italian V8',      L: 4.61, W: 1.98, nose: 0.42, deck: 0.8, roof: 1.21, tail: 0.96, cabin: [0.25, 0.9], fast: 0, ride: 0.11, wheel: 0.345,
-                rake: 0.36, screenBow: 0.62, roofLen: 0.5, roofDrop: 0.975, deckRear: 1.17, waist: 0.87,
-                noseW: 0.64, noseW2: 0.86, noseTip: 0.9, noseLift: 1.3, wbFrac: 0.575, axleShift: 0, round: 0.36, fenderH: 0.09, fenderReach: 2.3,
-                tailMid: 0.97, tailW: 0.9, cabinStyle: 'berlinetta', cabinWB: 0.78, cabinWT: 0.56, grille: 'none', lamps: 'swept', bumpers: false, scoop: 'none', exhaust: 'high',
-                noseDucts: true, scallop: true, buttress: true, engineGlass: true, tailRound: true,
+                rake: 0.36, screenBow: 0.62, roofLen: 0.5, roofDrop: 0.975, deckRear: 1.1, waist: 0.87,
+                noseW: 0.64, noseW2: 0.86, noseTip: 0.9, noseLift: 1.7, wbFrac: 0.64, axleShift: 0.02, round: 0.36, fenderH: 0.05, fenderReach: 2.3,
+                tailMid: 0.95, tailW: 0.8, cabinStyle: 'berlinetta', cabinWB: 0.78, cabinWT: 0.56, grille: 'none', lamps: 'swept', bumpers: false, scoop: 'none', exhaust: 'high',
+                noseDucts: true, scallop: true, buttress: true, engineGlass: true, tailRound: true, tailFlow: true,
                 style: { wing: 'ducktail', splitter: false, skirts: false, rim: 'five', rimColour: 'silver', engine: 'v8' } },
     // Inspired by the Grand Prix single-seaters of the 2020s (no one team's car): a narrow tub with the wheels out in the open,
     // wings front and rear, sidepods, an airbox over the driver's head and a 'halo' hoop round the open cockpit.
@@ -119,7 +120,7 @@ export const ENGINES = {
 // Shape and detail settings every design has (presets that don't mention one get these)
 export const SHAPE_DEFAULTS = { waist: 0.95, rallyLights: false, rake: 0.34, screenBow: 0.74, roofDrop: 0.995, bulge: 0, deckRear: 1, roofLen: 0, noseW2: 0.9, cross: 'flat', crossB: 0.07, crossW: 0.09, noseW: 0.72, noseTip: 0.78, noseLift: 2.4, wbFrac: 0.6, axleShift: 0, round: 0.38, fenderH: 0.06, fenderReach: 2.5, cabinStyle: 'canopy', cabinWB: 0.82, cabinWT: 0.58,
     grille: 'none', lamps: 'slim', bumpers: false, scoop: 'none', exhaust: 'none', mouth: false, sideIntake: false, rearGrille: false, cornerIntakes: false, tailBar: false, diffuser: false, roofBar: false, tailBig: false, tailMid: 0.96, tailW: 0.88, wheelCovers: false,
-    noseDucts: false, scallop: false, buttress: false, engineGlass: false, tailRound: false };
+    noseDucts: false, scallop: false, buttress: false, engineGlass: false, tailRound: false, tailFlow: false };
 // Apply a body style: its shape, its details, and the parts that suit it
 export function applyPreset(design, key) {
     const { label, style, ...shape } = PRESETS[key];
@@ -177,11 +178,19 @@ function profiles(p) {
     // centre line of the body: bonnet, scuttle, rear deck
     const deckR = p.deck * q.deckRear;                        // the rear deck can sit higher than the scuttle (deckRear > 1)
     // bulge: the bonnet swells gently in the middle (over the front wheels) and dips a little before the windscreen
-    const centre = curve(q.bulge > 0 && c0 > 0.26
+    // tailFlow (the Italian V8): the engine cover runs down to the tail in one gentle slope, with no hump at the end
+    const centre = curve(q.tailFlow
+        ? [[0, p.nose * q.noseTip], [0.025, p.nose], [0.14, lerp(p.nose, p.deck, 0.45)], [c0, p.deck * 0.98], [c1, deckR], [1, p.tail]]
+        : q.bulge > 0 && c0 > 0.26
         ? [[0, p.nose * q.noseTip], [0.025, p.nose], [0.11, lerp(p.nose, p.deck, 0.7)], [0.2, p.deck * 0.98 + q.bulge], [c0, p.deck * 0.98], [c1, deckR], [0.94, p.tail], [1, p.tail * 0.93]]
         : [[0, p.nose * q.noseTip], [0.025, p.nose], [0.14, lerp(p.nose, p.deck, 0.45)], [c0, p.deck * 0.98], [c1, deckR], [0.94, p.tail], [1, p.tail * 0.93]]);
-    const width = curve([[0, W2 * q.noseW], [0.05, W2 * Math.max(q.noseW2, q.noseW + 0.08)], [frontAxle, W2 * 0.99], [0.45, W2 * q.waist], [rearAxle, W2], [lerp(rearAxle, 0.95, 0.45), W2 * lerp(1, q.tailMid, 0.6)], [0.95, W2 * q.tailMid], [1, W2 * q.tailW]]);
+    const width0 = curve([[0, W2 * q.noseW], [0.05, W2 * Math.max(q.noseW2, q.noseW + 0.08)], [frontAxle, W2 * 0.99], [0.45, W2 * q.waist], [rearAxle, W2], [lerp(rearAxle, 0.95, 0.45), W2 * lerp(1, q.tailMid, 0.6)], [0.95, W2 * q.tailMid], [1, W2 * q.tailW]]);
     const archR = wheelR + 0.055;
+    // tailFlow (the Italian V8): the last part of the tail is rounded off at the top and sides, like the end of a bar of soap
+    // (bull: 0 where the rounding starts, 1 at the very end), and behind the rear wheels the underside sweeps up to the tail
+    const tf = !!q.tailFlow, endLen = TAIL_END[0] / p.L, rearEdge = rearAxle + archR / p.L;
+    const bull = !tf ? () => 0 : s => { const t = Math.min(1, Math.max(0, (s - (1 - endLen)) / endLen)); return 1 - Math.sqrt(1 - t * t); };
+    const width = tf ? s => width0(s) * (1 - TAIL_END[1] * bull(s)) : width0;
     // how high the wheel arch reaches at this point (0 if not over a wheel)
     const arch = s => {
         let y = 0; const x = s * p.L;
@@ -189,6 +198,7 @@ function profiles(p) {
             const dx = Math.abs(x - ax * p.L);
             if (dx < archR) y = Math.max(y, wheelR + Math.sqrt(archR * archR - dx * dx));
         }
+        if (tf && s >= rearEdge) y = wheelR * lerp(TAIL_SIDE[0], TAIL_SIDE[1], (s - rearEdge) / (1 - rearEdge));   // (the corners of the tail sit high, clear of the road)
         return y;
     };
     // the wings rise over the wheels, smoothly, so the bonnet sits between them
@@ -204,7 +214,8 @@ function profiles(p) {
         }
         return y;
     };
-    const base = s => p.ride + (s < 0.07 ? (0.07 - s) * q.noseLift : 0) + (s > 0.9 ? (s - 0.9) * 2.2 : 0);
+    const base = !tf ? s => p.ride + (s < 0.07 ? (0.07 - s) * q.noseLift : 0) + (s > 0.9 ? (s - 0.9) * 2.2 : 0)
+        : s => p.ride + (s < 0.07 ? (0.07 - s) * q.noseLift : 0) + (s > rearAxle ? TAIL_SWEEP * Math.pow((s - rearAxle) / (1 - rearAxle), 1.6) : 0);
     // the greenhouse (cabin): windscreen rises fast, the roof is flat, then it falls to the tail
     // rake: how much of the cabin the windscreen takes; screenBow: how curved the windscreen is; roofDrop: how far the roof
     // falls before the rear window (below 0.99 the roof gets a gentle crown and a long fastback, like a 60s GT)
@@ -224,12 +235,13 @@ function profiles(p) {
     const veeAmt = s => q.cross !== 'vee' ? 0 : s > c0 + 0.01 ? 0 : s < c0 - 0.04 ? 1 : (c0 + 0.01 - s) / 0.05;
     const veeHalf = s => lerp(0.12, 0.62, Math.min(1, s / Math.max(0.05, c0 - 0.02)));
     const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
-    const topAt = (s, u) => {
+    const topAt0 = (s, u) => {
         const c = centre(s), a = Math.abs(u), base = c + (shoulder(s) - c) * Math.pow(a, 3.2), t = tripleAmt(s), v = veeAmt(s);
         if (v) { const h = veeHalf(s), tip = sstep(0.02, 0.1, s); return base + v * tip * (q.crossB * sstep(h + 0.16, h - 0.04, a) - q.crossW * dome(a, h + 0.24, 0.2)); }
         if (!t) return base;
         return base + t * (q.crossB * (dome(a, 0, 0.44) - 1) + q.crossW * dome(a, 0.77, 0.3));
     };
+    const topAt = tf ? (s, u) => topAt0(s, u) - TAIL_END[2] * bull(s) : topAt0;
     const bottomAt = (s, u) => { const b0 = base(s), a = arch(s), t = Math.min(1, Math.max(0, (Math.abs(u) - 0.5) / 0.16)); return b0 + Math.max(0, a - b0) * t * t * (3 - 2 * t); };
     // the real height of the body's skin at side position u (topAt is the top of the cross-section; the rounded edges fall away below it)
     // how the cross-section's sides curve over into its top (ex: smaller = squarer). A crisp nose (the Italian V8): towards the
@@ -357,7 +369,12 @@ function cabinGeometry(p, pr, lite = false) {
     return loft(rings, true, true, false);
 }
 const CHANNEL = [0.6, 0.86];
-const NOSE_SQUARE = 0.7, FRONT_WING_DROP = 0.08, WING_NOSE = 0.32;   // (WING_NOSE: how much of their height the front wings keep at the very nose)   // (how much squarer the Italian V8's cross-section is right at the nose)   // (how far out the channel's floor and its top edge are, as parts of the roof's width)
+// The Italian V8's flowing tail. TAIL_END: how long the rounded-off end of the tail is (metres), and how far it draws in at the
+// sides (as a share of the width) and at the top (metres). TAIL_SIDE: how high the corners of the tail sit behind
+// the rear wheels, at the wheel and at the very end (as shares of the wheel's radius). TAIL_SWEEP: how far the underside
+// rises from the rear wheels to the tail (metres)
+const TAIL_END = [0.16, 0.1, 0.06], TAIL_SIDE = [0.78, 0.98], TAIL_SWEEP = 0.17;
+const NOSE_SQUARE = 0.7, FRONT_WING_DROP = 0.08, WING_NOSE = 0.16;   // (WING_NOSE: how much of their height the front wings keep at the very nose)   // (how much squarer the Italian V8's cross-section is right at the nose)   // (how far out the channel's floor and its top edge are, as parts of the roof's width)
 // The cabin is painted with its windows: framed glasshouse (60s), glass bubble with a painted roof spine, or all-glass canopy
 // seeThrough (the detailed hypercar): the glass is tinted but lets you see the seats and driver inside
 function cabinTexture(d, pr, seeThrough = false) {
@@ -1979,8 +1996,8 @@ function panelLinesV8(x, d, W, H, Y, pxU, pxV) {
     // fuel flap, on top of the left rear wing
     { const s = pr.rearAxle - 0.02, cx = s * W, cy = PY(1 - R(s).atU(0.84)), r = 0.05 * pxU;
         for (const [col, off] of [['rgba(255,255,255,0.16)', 0.9], ['rgba(0,0,0,0.72)', 0]]) { x.strokeStyle = col; x.lineWidth = 0.008 * pxU; x.beginPath(); x.arc(cx + off, cy + off, r, 0, Math.PI * 2); x.stroke(); } }
-    // the bumper join at each back corner (the nose is one smooth piece)
-    { const s = Math.min(0.975, pr.rearAxle + archR + 0.022); line([[s, R(s).atY(pr.base(s) + 0.04)], [s, R(s).atU(0.96)]], 0.006); }
+    // the bumper join at each back corner (the nose is one smooth piece; so is a flowing tail)
+    if (!pr.q.tailFlow) { const s = Math.min(0.975, pr.rearAxle + archR + 0.022); line([[s, R(s).atY(pr.base(s) + 0.04)], [s, R(s).atU(0.96)]], 0.006); }
     // a dark lower panel round each back corner, joining up with the diffuser
     each(P => { const s0 = pr.rearAxle + archR + 0.004, s1 = 0.985; x.fillStyle = '#0c0d10'; x.beginPath(); x.moveTo(s0 * W, P(0)); x.lineTo(s1 * W, P(0));
         for (let i = 0; i <= 6; i++) { const s = lerp(s1, s0, i / 6); x.lineTo(s * W, P(R(s).atY(pr.base(s) + lerp(0.16, 0.05, i / 6)))); } x.closePath(); x.fill(); });
@@ -2095,7 +2112,7 @@ function v8Lamps(car, pr, mats, X, lite) {
 }
 // The Italian V8's lip spoiler: the back edge of the tail turned up right across the car (the 'ducktail' it comes with)
 function v8Lip(car, pr, mats, X, lite, fine) {
-    const NU = lite ? 8 : 18, s0 = 0.935, s1 = 0.998, pos = [], idx = [], ep = [], ei = [];
+    const NU = lite ? 8 : 18, s1 = pr.q.tailFlow ? 1 - TAIL_END[0] / pr.q.L : 0.998, s0 = s1 - 0.063, pos = [], idx = [], ep = [], ei = [];
     for (let j = 0; j <= NU; j++) { const u = lerp(-0.95, 0.95, j / NU), side = u < 0 ? -1 : 1, a = topPoint(pr, X, side, s0, Math.abs(u)), b = topPoint(pr, X, side, s1, Math.abs(u)), rise = 0.068 * (1 - 0.5 * Math.pow(Math.abs(u), 4));
         pos.push(a.x, a.y + 0.002, a.z, b.x, b.y + rise, b.z, b.x - 0.004, b.y - 0.01, b.z); ep.push(b.x + 0.012, b.y + rise + 0.0015, b.z, b.x - 0.001, b.y + rise + 0.003, b.z); }
     for (let j = 0; j < NU; j++) { const a = j * 3, c = j * 2; idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3, a + 1, a + 2, a + 4, a + 2, a + 5, a + 4); ei.push(c, c + 1, c + 2, c + 1, c + 3, c + 2); }
@@ -2110,7 +2127,7 @@ function v8Tail(car, p, pr, mats, X, lite, fine) {
     const add = m => { car.add(m); return m; }, box = (dx, dy, dz, mat, x, y, z) => { const m = add(new THREE.Mesh(new THREE.BoxGeometry(dx, dy, dz), mat)); m.position.set(x, y, z); return m; };
     const xb = X(1), w1 = pr.width(1), yC = pr.topAt(1, 0), yB = Math.min(yC - 0.03, pr.bottomAt(1, 0)), mid = (yB + yC) / 2, H = yC - yB, e = 0.5 + (pr.q.round - 0.38) * 0.6;
     const halfAt = y => { const v = Math.min(1, Math.abs(y - mid) / (H / 2)), c = Math.sqrt(Math.max(0, 1 - Math.pow(v, 2 / e))); return Math.pow(c, pr.q.round) * w1 * (1 - Math.max(0, (y - mid) / (H / 2)) * 0.06); };
-    const r = Math.max(0.035, Math.min(0.074, H * 0.135)), ty = lerp(yB, yC, 0.73), zOut = Math.max(r * 2.6, halfAt(ty + r) - r * 1.25), zIn = zOut - r * 2.35;
+    const r = Math.max(0.035, Math.min(0.074, H * (pr.q.tailFlow ? 0.155 : 0.135))), ty = lerp(yB, yC, pr.q.tailFlow ? 0.7 : 0.73), zOut = Math.max(r * 2.6, halfAt(ty + r) - r * 1.25), zIn = zOut - r * 2.35;
     if (fine && !mats.detail) mats.detail = new THREE.MeshStandardMaterial({ map: detailTexture('v8'), roughness: 0.45, metalness: 0.05 });
     // the lamps
     const tailSpots = [];
@@ -2389,7 +2406,17 @@ function gtDetail(car, p, pr, mats, X, lite) {
 // where the 60s GT's round headlamps sit on the nose, and how big they can be (they shrink to fit a low nose)
 function lamps60(pr) { const yt = pr.topAt(0, 0.72), yb = Math.min(yt - 0.03, pr.bottomAt(0, 0.72)), r = Math.max(0.045, Math.min(0.115, (yt - yb) * 0.27)); return { r, y: yt - r * 1.045, z: pr.width(0) * 0.7, yb }; }
 // The measurements of a design's body (for the cockpit view): the profile curves, plus X(s), the position along the car
-export function carFrame(design) { const pr = profiles(design); return { pr, X: s => design.L / 2 - s * design.L }; }
+export function carFrame(design) { const p = lookOf(design), pr = profiles(p); return { pr, X: s => design.L / 2 - s * design.L }; }
+// The Italian V8 is drawn with bigger wheels and a lower tail than its numbers say, and the parts of its shape that have no
+// slider are always the ones in its body style. So its length, width, wheel-size and other numbers (which the stats and the
+// racing use) stay as they are, and a car saved before its shape was redrawn gets the new shape too.
+// V8_WHEEL: how much bigger its wheels are drawn. V8_TAIL: where the top of its tail is drawn, for a 'tail height' of 0.96, and
+// how much of each step of that slider it moves by
+const V8_WHEEL = 1.1, V8_TAIL = [0.82, 0.45];
+const V8_FIXED = (({ label, style, L, W, roof, nose, tail, ride, wheel, ...fixed }) => fixed)(PRESETS.v8it);
+function lookOf(d) { return isV8it(d) ? { ...d, ...V8_FIXED, wheel: d.wheel * V8_WHEEL, tail: V8_TAIL[0] + (d.tail - 0.96) * V8_TAIL[1] } : d; }
+// how big a car's wheels are drawn (their radius)
+export function wheelRadius(design) { return isV8it(design) ? design.wheel * V8_WHEEL : design.wheel; }
 // Build a whole car as a group. Returns { group, mats, wheels, dispose }. The car points along +x and sits on y = 0.
 // merge: combine parts for speed (used in races, where the car doesn't change)
 // lite: a lighter build with fewer points on the curves (the same shape and paint), for the rival cars in a race
@@ -2398,7 +2425,7 @@ export function createCar(design, { merge = false, lite = false, draft = false }
     if (isFormula(design)) return createFormulaCar(design, { merge, lite, draft }, { makeWheel, buildMaterials, mergeByMaterial, interiorKit, helmetedDriver, bar, rod, disposer });   // (an open-wheel racer is put together its own way)
     if (isOffroad(design)) return createOffroadCar(design, { merge, lite, draft }, { makeWheel, buildMaterials, mergeByMaterial, interiorKit, helmetedDriver, bucketSeat, bar, rod, disposer });   // (and so is the square Off-roader)
     const mats = buildMaterials(design, lite || draft), wheels = [];
-    const p = design, pr = profiles(p);
+    const p = lookOf(design), pr = profiles(p);
     const up = !lite && isV8it(pr.q) && upliftOn();   // (the graphics uplift experiment: the Italian V8 only, and only when asked for)
     if (up) upliftMaterials(mats, p, pr);
     const car = new THREE.Group();
@@ -2419,7 +2446,7 @@ export function createCar(design, { merge = false, lite = false, draft = false }
     // wheels
     for (const [s, front] of [[pr.frontAxle, true], [pr.rearAxle, false]]) for (const side of [1, -1]) {
         const w = makeWheel(p, mats, front, lite, front && !!p.wheelCovers, up ? { up: true } : {});
-        w.position.set(X(s), p.wheel, side * (p.W / 2 - (front ? 0.16 : 0.15)));
+        w.position.set(X(s), p.wheel, side * (p.W / 2 - (front ? 0.16 : 0.15) - (pr.q.tailFlow ? 0.015 : 0)));   // (the Italian V8's bigger wheels are tucked in a little, under its wings)
         if (side < 0) { w.rotation.y = Math.PI; const cal = w.userData.cal; cal.position.x *= -1; cal.rotation.z *= -1; }   // (the callipers sit at the back of the disc on both sides)
         Object.assign(w.userData, { front, side });
         if (front && p.wheelCovers) {

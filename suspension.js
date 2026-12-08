@@ -7,7 +7,7 @@
 // Kerbs: the moment a wheel climbs one, the body gets a short kick up and away from it (and race.js plays a soft thump and
 // shakes the camera a little). A wheel bent by a hard knock (see damage.js) wobbles as it turns, until the race ends.
 import * as THREE from './lib/three.module.min.js';
-import { carFrame } from './carmodel.js';
+import { carFrame, wheelRadius } from './carmodel.js';
 
 const PIVOT_Y = 0.45;                         // the body leans around a point about this high (roughly its centre of weight)
 // springiness: how fast the body settles (rad/s) and how much it is damped (1 = no bounce)
@@ -28,7 +28,7 @@ export function fitSuspension(racer, parts = false) {
     const sprung = new THREE.Group(); sprung.name = 'sprung';
     for (const c of [...g.children]) if (!wheels.includes(c) && !live.includes(c) && !axles.includes(c)) sprung.add(c);
     g.add(sprung);
-    const R = racer.design.wheel;
+    const R = wheelRadius(racer.design);
     racer.wob = new Float32Array(wheels.length);   // how bent each wheel is, 0 to 1 (damage.js bends them; see the wobble below)
     const s = { kerbOn: 0, kerbHit: 0, kerbRest: 0, rattle: 0, wobA: 0, wobOn: false, toe: wheels.map(() => 0), sprung, pitch: 0, pitchV: 0, roll: 0, rollV: 0, heave: 0, heaveV: 0, lastV: 0, lastH: null, accel: 0, lat: 0,
         bumps: wheels.map(() => 0), heat: 0, corners: [], R, links: null, stiff: links ? 0.35 : racer.model.lean || 1 };   // (stiff: a Formula racer hardly leans or dips at all; a tall Off-roader leans and dips more)

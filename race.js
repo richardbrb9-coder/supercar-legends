@@ -12,7 +12,7 @@ import { roadMarks, kerbs, kerbHeight, barriers } from './trackdetail.js';
 import { RaceSound } from './soundfx.js';
 import { Weather, WEATHERS, weatherLook } from './weather.js';
 import { Post } from './post.js';
-import { createCar, carStats, loadDesign, PRESETS, PAINTS, ENGINES, RIMS, DEFAULT, UNLOCKS, medalPoints, applyPreset } from './carmodel.js';
+import { createCar, carStats, loadDesign, PRESETS, PAINTS, ENGINES, RIMS, DEFAULT, UNLOCKS, medalPoints, applyPreset, wheelRadius } from './carmodel.js';
 
 // =====================================================================
 //  THE TRACK (a closed spline; everything else is built along it)
@@ -782,7 +782,7 @@ function updateCars(dt) {
     for (const r of [player, ...rivals]) {
         r.holder.position.set(r.x, 0, r.z);
         r.holder.rotation.y = r.heading;
-        r.wheelSpin += r.v * dt / r.design.wheel;
+        r.wheelSpin += r.v * dt / wheelRadius(r.design);
         for (const w of r.model.wheels) {
             const { front, side } = w.userData;
             w.userData.spin.rotation.z = side > 0 ? -r.wheelSpin : r.wheelSpin;
