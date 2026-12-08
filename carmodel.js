@@ -75,7 +75,7 @@ export const PRESETS = {
     // (its wheelbase, wheel size, tail and the other fixed parts of its shape are always the ones here: see lookOf)
     v8it:     { label: 'Italian V8',      L: 4.61, W: 1.98, nose: 0.42, deck: 0.8, roof: 1.21, tail: 0.96, cabin: [0.25, 0.9], fast: 0, ride: 0.11, wheel: 0.345,
                 rake: 0.36, screenBow: 0.62, roofLen: 0.5, roofDrop: 0.975, deckRear: 1.1, waist: 0.87,
-                noseW: 0.64, noseW2: 0.86, noseTip: 0.9, noseLift: 1.7, wbFrac: 0.64, axleShift: 0.02, round: 0.36, fenderH: 0.05, fenderReach: 2.3,
+                noseW: 0.64, noseW2: 0.86, noseTip: 0.9, noseLift: 1.7, wbFrac: 0.64, axleShift: 0.02, round: 0.36, fenderH: 0.085, fenderReach: 2.3,
                 tailMid: 0.95, tailW: 0.8, cabinStyle: 'berlinetta', cabinWB: 0.78, cabinWT: 0.56, grille: 'none', lamps: 'swept', bumpers: false, scoop: 'none', exhaust: 'high',
                 noseDucts: true, scallop: true, buttress: true, engineGlass: true, tailRound: true, tailFlow: true,
                 style: { wing: 'ducktail', splitter: false, skirts: false, rim: 'five', rimColour: 'silver', engine: 'v8' } },
@@ -374,7 +374,7 @@ const CHANNEL = [0.6, 0.86];
 // the rear wheels, at the wheel and at the very end (as shares of the wheel's radius). TAIL_SWEEP: how far the underside
 // rises from the rear wheels to the tail (metres)
 const TAIL_END = [0.16, 0.1, 0.06], TAIL_SIDE = [0.78, 0.98], TAIL_SWEEP = 0.17;
-const NOSE_SQUARE = 0.7, FRONT_WING_DROP = 0.08, WING_NOSE = 0.16;   // (WING_NOSE: how much of their height the front wings keep at the very nose)   // (how much squarer the Italian V8's cross-section is right at the nose)   // (how far out the channel's floor and its top edge are, as parts of the roof's width)
+const NOSE_SQUARE = 0.7, FRONT_WING_DROP = 0.115, WING_NOSE = 0.16;   // (WING_NOSE: how much of their height the front wings keep at the very nose)   // (how much squarer the Italian V8's cross-section is right at the nose)   // (how far out the channel's floor and its top edge are, as parts of the roof's width)
 // The cabin is painted with its windows: framed glasshouse (60s), glass bubble with a painted roof spine, or all-glass canopy
 // seeThrough (the detailed hypercar): the glass is tinted but lets you see the seats and driver inside
 function cabinTexture(d, pr, seeThrough = false) {
