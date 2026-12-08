@@ -7,6 +7,7 @@ import { Damage, fxRandom } from './damage.js';
 import { buildCockpit } from './cockpit.js';
 import { fitSuspension, updateSuspension, jolt } from './suspension.js';
 import { ReflectionProbe, reflectiveMaterials } from './reflections.js';
+import { contactShadow } from './uplift.js';
 import { roadMarks, kerbs, kerbHeight, barriers } from './trackdetail.js';
 import { RaceSound } from './soundfx.js';
 import { Weather, WEATHERS, weatherLook } from './weather.js';
@@ -204,8 +205,10 @@ function blobShadow() {
 function dropBlob(m) { m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); }
 function makeRacer(design, factor, isPlayer) {
     const model = createCar(design, { merge: true, lite: !isPlayer }), stats = carStats(design);   // rivals use the lighter build
-    const holder = new THREE.Group(), blob = blobShadow(); holder.add(model.group, blob);
-    model.group.traverse(o => { if (o.isMesh) o.castShadow = o.material !== model.mats.spinBlur; });
+    // (the graphics uplift experiment: an uplifted car gets a shadow of its own shape, and its lamps glow more at night)
+    const holder = new THREE.Group(), blob = model.uplift && model.ground ? contactShadow(model.ground) : blobShadow(); holder.add(model.group, blob);
+    for (const k of ['upGlowHead', 'upGlowTail']) if (model.mats[k]) model.mats[k].userData.night = timeOfDay === 'night';
+    model.group.traverse(o => { if (o.isMesh) o.castShadow = o.material !== model.mats.spinBlur && !['upGlowHead', 'upGlowTail', 'upCover'].some(k => model.mats[k] === o.material); });
     // a soft contact shadow right under the car (with the sun's shadows on, a lighter one, so the car sits on the road)
     blob.material.opacity = renderer && renderer.shadowMap.enabled ? 0.55 : 1;
     const racer = { design, model, holder, blob, stats, perf: perf(stats, factor), isPlayer, x: 0, z: 0, heading: 0, v: 0, steer: 0, d: 0, idx: 0, lap: 0,
@@ -329,7 +332,7 @@ function drawMirror() {
 let probe = null;
 function updateReflections() {
     const want = quality !== 'low' && !window.__noProbe && player;
-    if (want && probe === null) { try { probe = new ReflectionProbe(renderer, quality === 'high' ? 128 : 48, quality === 'high' ? 1 : 3); } catch (e) { probe = false; } }
+    if (want && probe === null) { try { const sharp = player.model.uplift ? 2 : 1; probe = new ReflectionProbe(renderer, (quality === 'high' ? 128 : 48) * sharp, quality === 'high' ? 1 : 3); } catch (e) { probe = false; } }
     const tex = want && probe ? probe.texture : null;
     for (const r of [player, ...rivals]) {
         if (!r) continue;

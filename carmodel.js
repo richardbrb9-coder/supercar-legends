@@ -3,6 +3,7 @@
 import * as THREE from './lib/three.module.min.js';
 import { flakeTexture } from './reflections.js';
 import { curve, lerp } from './curves.js';
+import { upliftOn, paintShading, panelBump, glassShading, coverMaterial, weaveMaterial, meshMaterial, tyreMaterial, tyreGeometry, spokesGeometry, rimStepGeometry, caliperGeometry, lampGlow } from './uplift.js';
 import { isFormula, createFormulaCar, formulaStats, formulaTwoTone, formulaTeam, formulaMarks, formulaPanelLines } from './formula.js';
 import { isOffroad, createOffroadCar, offroadStats, offroadPanelLines, isOffroadTexture, OFFROAD_LIMITS, V_SIDE, V_TOP } from './offroad.js';
 
@@ -632,7 +633,7 @@ function makeWheel(p, mats, front, lite = false, covered = false, o = {}) {   //
     const half = lite ? [[0, 0.86], [0.35, 1], [0.62, 1], [0.96, 0.88], [1, 0.45]] : [[0, 0.86], [0.12, 0.96], [0.35, 1], [0.62, 1], [0.85, 0.97], [0.96, 0.88], [1, 0.72], [1, 0.4]];
     if (o.square) for (const [h, k] of [...half.map(([h, k]) => [h, -k]), [1, 0], ...half.slice().reverse()]) prof.push(new THREE.Vector2(rimR + (R - rimR) * h, (tw / 2) * k));
     else for (let i = 0; i <= tp; i++) { const a = -Math.PI / 2 + Math.PI * i / tp; prof.push(new THREE.Vector2(rimR + (R - rimR) * (0.55 + 0.45 * Math.cos(a)), (tw / 2) * Math.sin(a))); }
-    const tyre = new THREE.Mesh(new THREE.LatheGeometry(prof, ts), mats.tyre);
+    const tyre = new THREE.Mesh(o.up ? tyreGeometry(R, rimR, tw) : new THREE.LatheGeometry(prof, ts), mats.tyre);   // (o.up: the graphics uplift experiment, see uplift.js)
     tyre.rotation.x = Math.PI / 2; spin.add(tyre);
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(rimR, rimR, tw * 0.9, ts, 1, true), mats.rim);
     barrel.rotation.x = Math.PI / 2; spin.add(barrel);
@@ -646,6 +647,14 @@ function makeWheel(p, mats, front, lite = false, covered = false, o = {}) {   //
     const body = new THREE.Mesh(new THREE.BoxGeometry(rimR * 0.62, 0.075, 0.1), mats.caliper); cal.add(body);
     if (!lite) for (const dz of [-0.045, 0.045]) { const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, rimR * 0.66, 10), mats.caliper); pad.rotation.z = Math.PI / 2; pad.position.set(0, 0.03, dz); cal.add(pad); }
     const face = new THREE.Group(); face.position.z = tw * 0.42; spin.add(face);
+    if (o.up) {
+        // the uplift's wheel: a calliper that curves round the disc, a dark centre to the disc, a stepped rim, and a hub set a little deeper
+        cal.traverse(m => { if (m.geometry) m.geometry.dispose(); }); g.remove(cal);
+        const arc = new THREE.Mesh(caliperGeometry(rimR), mats.caliper); arc.rotation.z = 0.78; arc.position.z = 0.02; g.add(arc); g.userData.cal = arc;
+        const hat = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.36, rimR * 0.4, 0.06, 20), mats.grille); hat.rotation.x = Math.PI / 2; hat.position.z = 0.05; spin.add(hat);
+        spin.add(new THREE.Mesh(rimStepGeometry(rimR, tw), mats.rim));
+        face.position.z -= 0.012;
+    }
     if (!wire || lite) { const hub = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.18, rimR * 0.2, 0.05, 16), mats.rim); hub.rotation.x = Math.PI / 2; face.add(hub); }
     // wheel nuts round the hub
     if (o.nut) { const n = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.11, rimR * 0.13, 0.05, 6), mats.rim); n.rotation.x = Math.PI / 2; n.position.z = 0.04; face.add(n); }
@@ -658,8 +667,9 @@ function makeWheel(p, mats, front, lite = false, covered = false, o = {}) {   //
         }
     };
     const rim = covered ? 'none' : p.rim;
-    if (rim === 'five') spoke(5, rimR * 0.22);
-    if (rim === 'ten') spoke(10, rimR * 0.09);
+    if (o.up && (rim === 'five' || rim === 'ten')) face.add(new THREE.Mesh(spokesGeometry(rim === 'five' ? 5 : 10, rimR, rim === 'five' ? 0.2 : 0.085), mats.rim));   // (bevelled spokes that dish in towards the hub)
+    else if (rim === 'five') spoke(5, rimR * 0.22);
+    else if (rim === 'ten') spoke(10, rimR * 0.09);
     if (rim === 'mesh') { spoke(14, rimR * 0.05); const m = new THREE.Group(); face.add(m); spoke(14, rimR * 0.05, 0.5); }
     if (rim === 'turbine') spoke(12, rimR * 0.16, 0.6, 0.02, true);
     if (rim === 'wire') wireWheel(spin, rimR, tw, mats, lite, !!o.nut);
@@ -1269,6 +1279,16 @@ function buildMaterials(design, lite = false) {
         head: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xdfeaff, emissiveIntensity: 1.2 }),
         tail: new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1a10, emissiveIntensity: 1.4 })
     };
+}
+// The graphics uplift experiment (see uplift.js): the Italian V8's materials, dressed up. The paint gets shading under the
+// car and in the wheel arches, and panel lines pressed into it; the tyres get lettering and tread; the carbon parts a weave.
+function upliftMaterials(mats, d, pr) {
+    const W = 1024, H = 512, X = s => d.L / 2 - s * d.L, shade = { axles: [X(pr.frontAxle), X(pr.rearAxle)], wheelY: d.wheel, archR: d.wheel + 0.055, ride: d.ride };
+    paintShading(mats.paint, shade, panelBump(x => panelLinesV8(x, { ...d, paint: '#ffffff' }, W, H, v => (1 - v) * H, W / d.L, H / (2 * d.W + 2 * (d.deck - d.ride) + 0.4))));
+    paintShading(mats.paintPlain, shade);
+    mats.tyre.dispose(); mats.tyre = tyreMaterial();
+    mats.carbon.dispose(); mats.carbon = weaveMaterial();
+    mats.upMesh = meshMaterial(); mats.upCover = coverMaterial();
 }
 // Combine all the meshes under 'root' that share a material into one mesh each (fewer things to draw = smoother on tablets).
 // Each part keeps its exact position; the look doesn't change.
@@ -1999,7 +2019,7 @@ function v8Nose(car, p, pr, mats, X, body, lite, fine) {
         // the dark floor: a fan from the middle of the opening, laid on the face
         const fp = [faceAt(cy, cz) + 0.003, cy, cz], fi = [];
         for (let i = 0; i < n; i++) { const [z, y] = out[i]; fp.push(faceAt(y, z) + 0.003, y, z); fi.push(0, 1 + i, 1 + (i + 1) % n); }
-        mesh(fp, fi, mats.intake);
+        mesh(fp, fi, mats.upMesh || mats.intake);   // (the uplift: a honeycomb mesh in the opening)
         // the raised edge round it: inner foot (on the floor, a little inside), crest (standing out), outer foot (on the face)
         const ep = [], ei = [];
         for (let i = 0; i < n; i++) {
@@ -2016,7 +2036,7 @@ function v8Nose(car, p, pr, mats, X, body, lite, fine) {
     { const cp = [], ci = [], NB = lite ? 10 : 22, yc = yB + 0.002;
         for (let i = 0; i <= NB; i++) { const z = lerp(-FW * 0.98, FW * 0.98, i / NB), xn = faceAt(yB + 0.02, z); cp.push(xn - 0.05, yc + 0.012, z, xn + 0.028, yc + 0.006, z, xn + 0.032, yc - 0.01, z, xn - 0.05, yc - 0.014, z); }
         for (let i = 0; i < NB; i++) for (let f = 0; f < 3; f++) { const a = i * 4 + f, b = a + 4; ci.push(a, a + 1, b, a + 1, b + 1, b); }
-        mesh(cp, ci, mats.intake); }
+        mesh(cp, ci, mats.upCover ? mats.carbon : mats.intake); }
     if (lite) return;
     // the blade across each corner opening: a slim body-coloured wing, its front edge level with the raised edge round the
     // opening, rising a little towards the outside
@@ -2049,6 +2069,7 @@ function v8Lamps(car, pr, mats, X, lite) {
         for (let i = 0; i < n - 1; i++) { const a = i * 2; up ? idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3) : idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
         const m = new THREE.Mesh(g, mat); car.add(m); return m; };
+    const glowSpots = [], c0 = side => P(side, ...lampV8(0.72));
     const N = lite ? 6 : 14, line = (t0, t1, ds = 0, du = 0) => Array.from({ length: N + 1 }, (_, i) => { const [s, u] = lampV8(lerp(t0, t1, i / N)); return [s + ds, u + du]; });
     for (const side of [1, -1]) {
         if (lite) { strip(side, line(0, 1), 0.02, 0.006, mats.head); continue; }
@@ -2058,7 +2079,19 @@ function v8Lamps(car, pr, mats, X, lite) {
         strip(side, line(0.45, 0.93, 0.0072), t => lerp(0.012, 0.03, t), 0.0055, mats.reflector);                 // the lamp's own bright reflector, deep in the outer end
         strip(side, line(0.02, 0.97, -0.0012 - 0.004 * 0.5), t => lerp(0.007, 0.014, t), 0.0075, mats.head);     // the strip of light along its front edge
         const [s1, u1] = lampV8(0.97); strip(side, [[s1 - 0.003, u1], [s1 + 0.005, u1 - 0.004], [s1 + 0.014, u1 - 0.008]], 0.014, 0.0075, mats.head);   // ...turning back at the outer end
+        if (mats.upCover) {
+            // the uplift: three small projector lamps in bright rings deep in the unit, under a clear cover that catches the light
+            const zAxis = new THREE.Vector3(0, 0, 1);
+            for (const t of [0.5, 0.66, 0.82]) { const [s0, u0] = lampV8(t), s = s0 + 0.0085, r = lerp(0.0085, 0.0125, t), c = P(side, s, u0);
+                const n = P(side, s + 0.004, u0).sub(P(side, s - 0.004, u0)).cross(P(side, s, u0 + 0.02).sub(P(side, s, u0 - 0.02))).normalize(); if (n.y < 0) n.negate();
+                const qz = new THREE.Quaternion().setFromUnitVectors(zAxis, n), put = (m, h) => { m.quaternion.copy(qz); m.position.copy(c).addScaledVector(n, h); car.add(m); return m; };
+                put(new THREE.Mesh(new THREE.TorusGeometry(r, 0.0028, 6, 18), mats.chrome), 0.0075);
+                put(new THREE.Mesh(new THREE.SphereGeometry(r * 0.8, 12, 8), mats.head), 0.0065).scale.z = 0.5; }
+            strip(side, line(0, 1, 0.004), t => LAMP_V8.lens * lerp(0.3, 1, Math.sqrt(t)) * 1.03, 0.0135, mats.upCover);
+            glowSpots.push([c0(side).x + 0.02, c0(side).y + 0.01, c0(side).z, 0.42, 1]);
+        }
     }
+    if (glowSpots.length) { const glow = lampGlow(glowSpots, 0xcfe0ff, mats.head, 1.2, 0.55); mats.upGlowHead = glow.material; car.add(glow); }   // (the uplift: a soft glow round the lamps, brighter in the dark)
 }
 // The Italian V8's lip spoiler: the back edge of the tail turned up right across the car (the 'ducktail' it comes with)
 function v8Lip(car, pr, mats, X, lite, fine) {
@@ -2080,6 +2113,7 @@ function v8Tail(car, p, pr, mats, X, lite, fine) {
     const r = Math.max(0.035, Math.min(0.074, H * 0.135)), ty = lerp(yB, yC, 0.73), zOut = Math.max(r * 2.6, halfAt(ty + r) - r * 1.25), zIn = zOut - r * 2.35;
     if (fine && !mats.detail) mats.detail = new THREE.MeshStandardMaterial({ map: detailTexture('v8'), roughness: 0.45, metalness: 0.05 });
     // the lamps
+    const tailSpots = [];
     for (const side of [1, -1]) for (const [z0, inner] of [[zIn, true], [zOut, false]]) {
         const z = side * z0, at = (m, dx) => { m.position.set(xb - dx, ty, z); car.add(m); return m; };
         if (!fine) { const l = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.03, 14), mats.tail); l.rotation.z = Math.PI / 2; at(l, 0.005); continue; }
@@ -2088,7 +2122,9 @@ function v8Tail(car, p, pr, mats, X, lite, fine) {
         at(new THREE.Mesh(new THREE.SphereGeometry(r * 0.62, 18, 10), mats.carbon), 0.006).scale.x = 0.3;                                    // a dark dished lens inside it
         at(new THREE.Mesh(new THREE.SphereGeometry(r * 0.3, 14, 8), inner ? mats.tail : mats.amber), 0.014).scale.x = 0.45;                  // the centre lamp (amber indicators outside)
         at(new THREE.Mesh(new THREE.TorusGeometry(r * 1.03, 0.0045, 6, 32), mats.chrome), 0.008).rotation.y = Math.PI / 2;
+        if (mats.upCover) { at(new THREE.Mesh(new THREE.SphereGeometry(r * 0.97, 18, 8), mats.upCover), 0.011).scale.x = 0.2; tailSpots.push([xb - 0.034, ty, z, r * 5.2, -1]); }   // (the uplift: a clear domed lens over each lamp, and a glow round it)
     }
+    if (tailSpots.length) { tailSpots.push([xb - 0.034, lerp(yB, lerp(yB, yC, 0.285), 0.5), 0, 0.2, -1]); const glow = lampGlow(tailSpots, 0xff2a14, mats.tail, 1.4); mats.upGlowTail = glow.material; add(glow); }
     // the exhausts: two big pipes side by side, high in the middle (an electric one has none)
     if (p.engine !== 'ev') { const pr2 = Math.min(0.058, r * 0.85), gap = Math.min(pr2 * 1.5, (zIn - r) * 0.45);
         if (gap > pr2 * 1.05) for (const side of [1, -1]) { const z = side * gap;
@@ -2114,7 +2150,7 @@ function v8Tail(car, p, pr, mats, X, lite, fine) {
     { const yd = lerp(yB, yC, 0.285), sh = new THREE.Shape(), N = 6;   // (it follows the rounded bottom corners of the tail)
         for (let i = 0; i <= N; i++) { const y = lerp(yB + 0.004, yd, i / N), z = Math.max(0.05, halfAt(y) - 0.012); i ? sh.lineTo(z, y) : sh.moveTo(z, y); }
         for (let i = N; i >= 0; i--) { const y = lerp(yB + 0.004, yd, i / N); sh.lineTo(-Math.max(0.05, halfAt(y) - 0.012), y); }
-        const dg = new THREE.ShapeGeometry(sh); dg.rotateY(-Math.PI / 2); add(new THREE.Mesh(dg, mats.intake)).position.set(xb - 0.006, 0, 0);
+        const dg = new THREE.ShapeGeometry(sh); dg.rotateY(-Math.PI / 2); add(new THREE.Mesh(dg, mats.upCover ? mats.carbon : mats.intake)).position.set(xb - 0.006, 0, 0);
         if (fine) { box(0.012, 0.02, 0.11, mats.tail, xb - 0.024, lerp(yB, yd, 0.5), 0);
             const r2 = 0.02, g = new THREE.CircleGeometry(r2, 20), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.25, uv.getY(i) * 0.5);   // the badge, between the lamps and the top of the tail
             g.rotateY(-Math.PI / 2); add(new THREE.Mesh(g, mats.detail)).position.set(xb - 0.003, Math.min(yC - r2 - 0.012, ty + r + 0.03), 0); } }
@@ -2131,6 +2167,7 @@ function v8Detail(car, p, pr, mats, X, lite) {
         const head = V(X(s) + 0.03, base.y + 0.085, side * Math.min(w * u + 0.13, w + 0.02));
         const arm = add(bar(base, V(head.x - 0.01, head.y - 0.008, head.z - side * 0.02), 0.014, lite ? mats.carbon : mats.interior, 0.028)); if (!lite) col(arm.geometry, 2);
         const shell = add(new THREE.Mesh(new THREE.SphereGeometry(1, lite ? 8 : 14, lite ? 6 : 10), mats.paintPlain)); shell.scale.set(0.055, 0.03, 0.075); shell.position.copy(head);
+        if (mats.upCover) { shell.geometry.scale(0.055, 0.03, 0.075); shell.scale.set(1, 1, 1); shell.material = mats.carbon; }   // (the uplift: carbon-fibre mirror caps)
         loose(side > 0 ? 'mirrorR' : 'mirrorL', arm, shell);
         if (!lite) { const glass = part(new THREE.SphereGeometry(1, 12, 8), 7); glass.scale.set(0.012, 0.022, 0.062); glass.position.set(head.x - 0.046, head.y, head.z); loose(side > 0 ? 'mirrorR' : 'mirrorL', glass); }
     }
@@ -2138,7 +2175,7 @@ function v8Detail(car, p, pr, mats, X, lite) {
     if (!mats.detail) mats.detail = new THREE.MeshStandardMaterial({ map: detailTexture('v8'), roughness: 0.45, metalness: 0.05 });
     { const w1 = pr.width(1), xT = X(1), yT = pr.base(1), xF = X(0.92), yF = pr.base(0.92);   // diffuser fins: six slim dark blades standing in the diffuser, not hanging below it
         for (const f of [-0.62, -0.37, -0.12, 0.12, 0.37, 0.62]) { const sh = new THREE.Shape(); sh.moveTo(xT + 0.008, yT + 0.075); sh.lineTo(xF, yF + 0.01); sh.lineTo(xF, yF - 0.004); sh.lineTo(xT + 0.008, yT - 0.022);
-            const g = new THREE.ExtrudeGeometry(sh, { depth: 0.012, bevelEnabled: false, curveSegments: 1 }); g.translate(0, 0, f * w1 - 0.006); add(new THREE.Mesh(g, mats.intake)); } }
+            const g = new THREE.ExtrudeGeometry(sh, { depth: 0.012, bevelEnabled: false, curveSegments: 1 }); g.translate(0, 0, f * w1 - 0.006); add(new THREE.Mesh(g, mats.upCover ? mats.carbon : mats.intake)); } }
     noseBadge(car, pr, mats, X, 0.035);
     { const B = VENTS_V8; for (let i = 0; i < 4; i++) { const f = (i + 0.6) / 4.2, s = lerp(B.s0, B.s1, f), ua = lerp(B.u0[0], B.u1[0], f) + 0.012, ub = lerp(B.u0[1], B.u1[1], f) - 0.012;   // louvres across the bonnet vents
         for (const side of [1, -1]) add(louvreSlat(pr, X, s, 0.0045, side * (side > 0 ? ua : ub), side * (side > 0 ? ub : ua), 0.012, mats.carbon, 4)); } }
@@ -2362,6 +2399,8 @@ export function createCar(design, { merge = false, lite = false, draft = false }
     if (isOffroad(design)) return createOffroadCar(design, { merge, lite, draft }, { makeWheel, buildMaterials, mergeByMaterial, interiorKit, helmetedDriver, bucketSeat, bar, rod, disposer });   // (and so is the square Off-roader)
     const mats = buildMaterials(design, lite || draft), wheels = [];
     const p = design, pr = profiles(p);
+    const up = !lite && isV8it(pr.q) && upliftOn();   // (the graphics uplift experiment: the Italian V8 only, and only when asked for)
+    if (up) upliftMaterials(mats, p, pr);
     const car = new THREE.Group();
     const body = new THREE.Mesh(bodyGeometry(p, pr, lite), mats.paint); car.add(body);
     // the cabin uses the same paint finish as the body, so the roof matches; the dark windows still shine through the clearcoat
@@ -2373,12 +2412,13 @@ export function createCar(design, { merge = false, lite = false, draft = false }
     if (fine && (ev || w70 || gt || v8) && cabinMat.map.userData.gloss) cabinMat.roughnessMap = cabinMat.metalnessMap = cabinMat.clearcoatMap = cabinMat.specularIntensityMap = cabinMat.map.userData.gloss;   // (smooth dark glass; the painted roof keeps the paint's finish)
     if (gt && fin.clearcoat) { cabinMat.roughness = Math.min(gtRough(fin), 0.4); cabinMat.clearcoatRoughness = 0.03; horizonShine(cabinMat, GT_SHINE.paint);
         if (fine && cabinMat.metalnessMap) cabinMat.metalness = 1; }   // (the marker picture now says how metallic each part is: the paint as its finish is, the window frames fully: see cabin60)
+    if (up) glassShading(cabinMat);
     mats.cabin = cabinMat;
     car.add(new THREE.Mesh(cabinGeometry(p, pr, lite), cabinMat));
     const X = s => p.L / 2 - s * p.L;
     // wheels
     for (const [s, front] of [[pr.frontAxle, true], [pr.rearAxle, false]]) for (const side of [1, -1]) {
-        const w = makeWheel(p, mats, front, lite, front && !!p.wheelCovers);
+        const w = makeWheel(p, mats, front, lite, front && !!p.wheelCovers, up ? { up: true } : {});
         w.position.set(X(s), p.wheel, side * (p.W / 2 - (front ? 0.16 : 0.15)));
         if (side < 0) { w.rotation.y = Math.PI; const cal = w.userData.cal; cal.position.x *= -1; cal.rotation.z *= -1; }   // (the callipers sit at the back of the disc on both sides)
         Object.assign(w.userData, { front, side });
@@ -2749,12 +2789,12 @@ export function createCar(design, { merge = false, lite = false, draft = false }
     if (merge) { wheels.forEach(w => { const sp = w.userData.spin; sp.userData.wheelRoot = true; mergeByMaterial(sp); w.userData.wheelRoot = true; mergeByMaterial(w); }); mergeByMaterial(car); }
     // (the shared tyre and disc pictures, and shared suspension parts, are kept for the next car)
     // (the 60s GT asks the garage for a soft shadow where it sits on the floor: its size, and where each tyre touches)
-    const ground = gt && !lite ? { L: p.L, W: p.W, tyres: wheels.map(w => [w.position.x, w.position.z, w.position.x > 0 ? 0.27 : 0.32]) } : null;
-    return { group: car, mats, wheels, dispose: disposer(car, mats), draft: draft && fine, ground };
+    const ground = (gt || up) && !lite ? { L: p.L, W: p.W, tyres: wheels.map(w => [w.position.x, w.position.z, w.position.x > 0 ? 0.27 : 0.32]) } : null;
+    return { group: car, mats, wheels, dispose: disposer(car, mats), draft: draft && fine, ground, uplift: up };
 }
 // how to throw a car away when it is finished with, giving its memory back
 function disposer(car, mats) {
-    return () => { car.traverse(o => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); }); Object.values(mats).forEach(m => { if (m.map && m.map !== TYRE_TEX && m.map !== DISC_TEX && !isOffroadTexture(m.map)) m.map.dispose(); if (m.metalnessMap) m.metalnessMap.dispose(); m.dispose(); }); };
+    return () => { car.traverse(o => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); }); Object.values(mats).forEach(m => { if (m.userData.sharedMaps) { m.dispose(); return; } if (m.userData.upBump) m.userData.upBump.dispose(); if (m.map && m.map !== TYRE_TEX && m.map !== DISC_TEX && !isOffroadTexture(m.map)) m.map.dispose(); if (m.metalnessMap) m.metalnessMap.dispose(); m.dispose(); }); };
 }
 // =====================================================================
 //  STATS (simple and fair, so every style is good at something)

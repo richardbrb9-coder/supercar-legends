@@ -7,6 +7,7 @@ import { PRESETS, PAINTS, FINISHES, RIMS, RIM_COLOURS, WINGS, ENGINES, DEFAULT, 
 import { isFormula } from './formula.js';
 import { isOffroad, OFFROAD_LIMITS } from './offroad.js';
 import { GarageStage } from './garagelights.js';
+import { studioEnvironment } from './uplift.js';
 
 // =====================================================================
 //  SCENE
@@ -22,6 +23,8 @@ function buildCar(draft = false) {
     car = createCar(design, { draft: draft === true, ...(window.__buildOpts || {}) }); mats = car.mats;   // (__buildOpts: testing only, to look at the race builds of a car)
     clearTimeout(sharpTimer); if (car.draft) sharpTimer = setTimeout(() => buildCar(false), 450);
     setContactShadow(car.ground);
+    // (the graphics uplift experiment: an uplifted car reflects a photo studio with strip lights; every other car, the usual room)
+    if (roomEnv) { const env = car.uplift ? (upEnv || (upEnv = studioEnvironment(renderer))) : roomEnv; if (stage && stage.mode) stage.baseEnv = env; else scene.environment = env; }
     setLights(lightsMode);
     scene.add(car.group);
     measureCar(); fitCamera();
@@ -30,7 +33,7 @@ function buildCar(draft = false) {
 // a wide pale one round the whole car, a darker one under the body and a small dark patch where each tyre touches.
 // It is a small picture drawn once each time the car changes, so it costs nothing to turn. Studio, Day and Night only:
 // Showroom draws its own shadow and Spotlight has a mirror floor. g: { L, W, tyres: [[x, z, width], ...] }, or nothing for no shadow
-let contactKey = '';
+let contactKey = '', roomEnv = null, upEnv = null;
 function setContactShadow(g) {
     const key = g ? JSON.stringify(g) : '';
     if (key === contactKey) return;
@@ -114,7 +117,7 @@ function init(container) {
     container.innerHTML = ''; container.appendChild(canvas);
     scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = roomEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
     camera.position.set(5.0, 1.9, 5.3);
     controls = new OrbitControls(camera, canvas);
